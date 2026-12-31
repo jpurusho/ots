@@ -59,6 +59,7 @@ export interface Offering {
   building_fund: number
   misc: number
   notes: string | null
+  report_notes: string | null
   scan_data: Record<string, unknown> | null
   scanned_at: string | null
   scan_error: string | null

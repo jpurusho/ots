@@ -205,6 +205,7 @@ export type Database = {
           misc: number | null
           modified_at: string | null
           notes: string | null
+          report_notes: string | null
           offering_date: string | null
           reviewed_at: string | null
           scan_data: Json | null
@@ -232,6 +233,7 @@ export type Database = {
           misc?: number | null
           modified_at?: string | null
           notes?: string | null
+          report_notes?: string | null
           offering_date?: string | null
           reviewed_at?: string | null
           scan_data?: Json | null
@@ -259,6 +261,7 @@ export type Database = {
           misc?: number | null
           modified_at?: string | null
           notes?: string | null
+          report_notes?: string | null
           offering_date?: string | null
           reviewed_at?: string | null
           scan_data?: Json | null

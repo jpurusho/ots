@@ -34,7 +34,7 @@
 ## Database Tables
 | Table | Purpose |
 |-------|---------|
-| `offerings` | One row per scanned/entered offering envelope |
+| `offerings` | One row per scanned/entered offering envelope; `report_notes` = user note optionally shown in emails/PDFs |
 | `offering_checks` | Bank check details linked to offerings (ON DELETE CASCADE) |
 | `app_users` | Application users with roles, linked to auth.users |
 | `app_settings` | Key-value config store with category, label, description |

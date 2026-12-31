@@ -23,6 +23,7 @@ type Offering = {
   building_fund: number
   misc: number
   notes: string | null
+  report_notes: string | null
   scan_data: string | null
   status: string
   image_path: string | null
@@ -564,6 +565,8 @@ export function ReviewPage() {
         categories: {},
         total: 0,
       }
+      const aiNotes = parseScanData(offerings?.find(o => o.id === id)?.scan_data ?? null)?.notes
+      if (aiNotes) updatedScanData.notes = aiNotes
       let total = 0
       for (const [sk, sec] of Object.entries(sections)) {
         const catKey = SECTION_LABELS[sk]?.catKey
@@ -585,6 +588,7 @@ export function ReviewPage() {
           building_fund: values.building_fund,
           misc: values.misc,
           notes: values.notes,
+          report_notes: values.report_notes || null,
           scan_data: Object.keys(sections).length > 0 ? JSON.stringify(updatedScanData) : undefined,
           modified_at: new Date().toISOString(),
         })
@@ -649,6 +653,7 @@ export function ReviewPage() {
       building_fund: selected.building_fund,
       misc: selected.misc,
       notes: selected.notes || '',
+      report_notes: selected.report_notes || '',
     })
     // Initialize editable sections from scan_data (re-parse to ensure fresh)
     const freshScanData = parseScanData(selected.scan_data)
@@ -1010,6 +1015,22 @@ export function ReviewPage() {
                   )}
                 </div>
               )}
+
+              {/* Additional note for emails and reports */}
+              {editMode ? (
+                <div>
+                  <label className="text-xs text-muted">Additional note (can be included in emails and reports)</label>
+                  <textarea value={(editValues.report_notes as string) || ''}
+                    onChange={e => setEditValues(v => ({ ...v, report_notes: e.target.value }))}
+                    rows={3}
+                    className="w-full mt-1 px-3 py-1.5 text-sm rounded-lg border border-border bg-background resize-none" />
+                </div>
+              ) : selected.report_notes ? (
+                <div>
+                  <label className="text-xs text-muted">Additional note</label>
+                  <p className="text-sm whitespace-pre-wrap">{selected.report_notes}</p>
+                </div>
+              ) : null}
 
               {/* Scan/rescan errors */}
               {selected.scan_error && (

@@ -11,6 +11,7 @@ interface PdfRequest {
   accent_color?: string
   footer_text?: string
   footnotes?: string[]  // Optional footnotes to display after table
+  notes?: string[]
 }
 
 interface PdfResponse {
