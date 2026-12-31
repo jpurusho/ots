@@ -906,8 +906,11 @@ export function ReportsPage() {
   const title = churchName || 'Offering Report'
 
   // Notes for a single card, and for a whole report or summary (labelled by date)
+  // The email panel holds a copy of its offering, so re-read it to pick up saved notes
+  const latest = (list: ApprovedOffering[]) =>
+    expandGroups(list).map(o => allApproved?.find(a => a.id === o.id) || o)
   const cardNotes = (o: ApprovedOffering) =>
-    collectNotes([o], noteOptions).map(n => `${NOTE_LABELS[n.kind]}: ${n.text}`)
+    collectNotes(latest([o]), noteOptions).map(n => `${NOTE_LABELS[n.kind]}: ${n.text}`)
   const periodNotes = (list: ApprovedOffering[]) => [
     ...(noteOptions.includeAdditional && periodNote.trim() ? [periodNote.trim()] : []),
     ...collectNotes(list, noteOptions).map(n => `${formatDate(n.date)} — ${NOTE_LABELS[n.kind]}: ${n.text}`),
@@ -1381,7 +1384,7 @@ export function ReportsPage() {
     : exportOfferings
   const notesPanel = (
     <NotesPanel
-      offerings={expandGroups(noteScope)}
+      offerings={latest(noteScope)}
       options={noteOptions}
       onChange={setNoteOptions}
       periodNote={periodNote}

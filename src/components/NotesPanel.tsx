@@ -88,6 +88,9 @@ export default function NotesPanel({ offerings, options, onChange, periodNote, o
                 className="w-full px-3 py-1.5 text-sm rounded-lg border border-border bg-background" />
             </div>
           )}
+          {options.includeAi && !offerings.some(o => savedNote(o, 'ai')) && (
+            <p className="text-xs text-warning">No AI note is saved for {offerings.length === 1 ? 'this offering' : 'these offerings'}, so none will be included.</p>
+          )}
           {offerings.map(o => [
             options.includeAdditional && field(o, 'additional'),
             options.includeAi && savedNote(o, 'ai') && field(o, 'ai'),

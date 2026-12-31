@@ -4,6 +4,7 @@ export interface NotedOffering {
   id: number
   offering_date: string | null
   scan_data: unknown
+  notes: string | null
   report_notes: string | null
 }
 
@@ -30,14 +31,19 @@ export const NOTE_LABELS: Record<NoteKind, string> = {
 
 export const noteKey = (id: number, kind: NoteKind) => `${id}:${kind}`
 
+// Scanning writes this totals line into `notes`; the card already shows the totals
+const TOTALS_LINE = /^(General|Cash|Sunday School|Building Fund|Misc|Total): \$[\d.,]+( \| [A-Za-z ]+: \$[\d.,]+)*$/
+
 export function savedNote(o: NotedOffering, kind: NoteKind): string {
   if (kind === 'additional') return o.report_notes || ''
+  // Review shows both fields as "AI Notes": the scan's comments and the editable `notes`
+  let scanNote = ''
   try {
     const data = typeof o.scan_data === 'string' ? JSON.parse(o.scan_data) : o.scan_data
-    return (data as { notes?: string } | null)?.notes || ''
-  } catch {
-    return ''
-  }
+    scanNote = (data as { notes?: string } | null)?.notes?.trim() || ''
+  } catch { /* unreadable scan data: fall through to `notes` */ }
+  const edited = (o.notes || '').split('\n').filter(l => !TOTALS_LINE.test(l.trim())).join('\n').trim()
+  return [...new Set([scanNote, edited])].filter(Boolean).join('\n')
 }
 
 /** Combined same-date rows carry their original offerings in _groupedOfferings. */
