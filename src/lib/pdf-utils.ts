@@ -12,6 +12,7 @@ interface PdfRequest {
   footer_text?: string
   footnotes?: string[]  // Optional footnotes to display after table
   notes?: string[]
+  span_rows?: number[]
 }
 
 interface PdfResponse {

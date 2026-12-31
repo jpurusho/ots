@@ -68,7 +68,8 @@ export function Layout() {
   }
 
   return (
-    <div className="min-h-screen flex">
+    <div className="h-screen flex flex-col border-t border-border">
+      <div className="flex-1 flex min-h-0">
       {/* Sidebar */}
       <aside className="w-56 border-r border-border bg-card flex flex-col">
         <div className="p-4 border-b border-border">
@@ -104,7 +105,7 @@ export function Layout() {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -219,9 +220,20 @@ export function Layout() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-auto p-6">
+      <main className="flex-1 min-w-0 overflow-auto p-6">
         <Outlet />
       </main>
+      </div>
+
+      {/* Status bar: marks the bottom edge of the app while pages scroll */}
+      <footer className="shrink-0 flex items-center justify-between gap-3 px-3 py-1 border-t border-border bg-card text-[11px] text-muted">
+        <span>OTS v{appVersion}{isElectron && <> · <span className="uppercase">{activeEnv}</span> database</>}</span>
+        <span className="truncate">
+          {uploadState.uploading
+            ? `Uploading & scanning ${uploadState.current}/${uploadState.total}`
+            : `Signed in as ${appUser?.name || user?.email || ''}`}
+        </span>
+      </footer>
 
       {/* Update modal — shown for both admin and operator */}
       {showUpdateModal && updateAvailable && (

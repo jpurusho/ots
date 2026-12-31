@@ -44,6 +44,7 @@ interface ScanData {
   categories?: Record<string, { value: number }>
   total?: number
   notes?: string
+  slip_notes?: string
 }
 
 const SECTION_LABELS: Record<string, { label: string; catKey: string }> = {
@@ -565,8 +566,9 @@ export function ReviewPage() {
         categories: {},
         total: 0,
       }
-      const aiNotes = parseScanData(offerings?.find(o => o.id === id)?.scan_data ?? null)?.notes
-      if (aiNotes) updatedScanData.notes = aiNotes
+      const previous = parseScanData(offerings?.find(o => o.id === id)?.scan_data ?? null)
+      if (previous?.notes) updatedScanData.notes = previous.notes
+      if (previous?.slip_notes) updatedScanData.slip_notes = previous.slip_notes
       let total = 0
       for (const [sk, sec] of Object.entries(sections)) {
         const catKey = SECTION_LABELS[sk]?.catKey
@@ -1013,6 +1015,13 @@ export function ReviewPage() {
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {scanData?.slip_notes && (
+                <div>
+                  <label className="text-xs text-muted">Notes from slip</label>
+                  <p className="text-sm whitespace-pre-wrap">{scanData.slip_notes}</p>
                 </div>
               )}
 

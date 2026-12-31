@@ -114,7 +114,8 @@ Return a JSON array with one object per slip (even if only 1):
       "building_fund": <building_fund_checks.total>,
       "misc":          <other_checks.total>
     }},
-    "notes": "<ambiguities or assumptions>"
+    "slip_notes": "<remarks written on the slip or an attached note, copied as written, one per line; empty if none>",
+    "notes": "<your own remarks: ambiguities or assumptions>"
   }}
 ]
 
@@ -272,6 +273,11 @@ def verify_and_compute_totals(item: dict) -> dict:
     raw_notes = item.get("notes", "") or ""
     if raw_notes:
         scan_data["notes"] = raw_notes
+    slip_notes = item.get("slip_notes", "") or ""
+    if isinstance(slip_notes, list):
+        slip_notes = "\n".join(str(line) for line in slip_notes)
+    if slip_notes:
+        scan_data["slip_notes"] = slip_notes
 
     item["categories"] = categories
     item["scan_data"] = scan_data

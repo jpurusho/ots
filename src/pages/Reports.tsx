@@ -12,7 +12,8 @@ import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
 import type { EmailGroup } from './Settings'
 import NotesPanel from '@/components/NotesPanel'
-import { collectNotes, expandGroups, noteLines, notesHtml, type NoteOptions } from '@/lib/report-notes'
+import { useReportAnnotations } from '@/lib/report-annotations'
+import { expandGroups, formatNoteHtml, noteLines, notesHtml, DEFAULT_NOTE_OPTIONS, type NoteOptions } from '@/lib/report-notes'
 
 
 interface ApprovedOffering {
@@ -685,8 +686,8 @@ export function ReportsPage() {
   const [driveStatus, setDriveStatus] = useState<DriveStatus>(null)
   const [cardsExporting, setCardsExporting] = useState(false)
   const [cardDriveStatus, setCardDriveStatus] = useState<Record<number, DriveStatus>>({})
-  const [noteOptions, setNoteOptions] = useState<NoteOptions>({ includeAi: false, includeAdditional: false, edits: {} })
-  const [periodNote, setPeriodNote] = useState('')
+  const [noteOptions, setNoteOptions] = useState<NoteOptions>(DEFAULT_NOTE_OPTIONS)
+  const annotations = useReportAnnotations()
 
   const toggleCat = (cat: Category) => {
     setSelectedCats(prev => {
@@ -771,33 +772,37 @@ export function ReportsPage() {
   const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y - 1) } else setMonth(m => m - 1) }
   const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1) } else setMonth(m => m + 1) }
 
-  // Find missing Sundays (monthly and yearly views, only past dates)
+  // Find Sundays with no approved offering (past dates only). Ignores the text filter.
   const missingSundays = useMemo(() => {
-    if (viewMode === 'range') return []
-    const sundays: string[] = []
+    const dates = (allApproved || []).flatMap(o => parseOfferingDate(o.offering_date) || [])
+    const have = new Set(dates.map(d => d.toDateString()))
     const today = new Date()
     today.setHours(23, 59, 59)
-    const startMonth = viewMode === 'yearly' ? 0 : month
-    const endMonth = viewMode === 'yearly' ? 11 : month
-    const d = new Date(year, startMonth, 1)
-    const endDate = new Date(year, endMonth + 1, 0)
-    while (d <= endDate) {
-      if (d.getDay() === 0 && d <= today) {
-        const mm = String(d.getMonth() + 1).padStart(2, '0')
-        const dd = String(d.getDate()).padStart(2, '0')
-        sundays.push(`${mm}/${dd}/${d.getFullYear()}`)
-      }
-      d.setDate(d.getDate() + 1)
+
+    let start: Date
+    let end: Date
+    if (viewMode === 'range') {
+      const from = parseOfferingDate(dateFrom)
+      const inRange = dates.filter(d => !dateTo || d <= new Date(dateTo + 'T23:59:59'))
+      if (!from && inRange.length === 0) return []
+      start = from || new Date(Math.min(...inRange.map(d => d.getTime())))
+      end = parseOfferingDate(dateTo) || today
+    } else {
+      start = new Date(year, viewMode === 'yearly' ? 0 : month, 1)
+      end = new Date(year, viewMode === 'yearly' ? 12 : month + 1, 0)
     }
-    // Compare by parsed date (not string) to handle format differences
-    const offeringTimestamps = new Set(
-      offerings.map(o => parseOfferingDate(o.offering_date)?.toDateString()).filter(Boolean)
-    )
-    return sundays.filter(s => {
-      const parsed = parseOfferingDate(s)
-      return parsed && !offeringTimestamps.has(parsed.toDateString())
-    })
-  }, [offerings, month, year, viewMode])
+
+    const sundays: string[] = []
+    const d = new Date(start)
+    d.setDate(d.getDate() + ((7 - d.getDay()) % 7))
+    for (; d <= end && d <= today; d.setDate(d.getDate() + 7)) {
+      if (have.has(d.toDateString())) continue
+      const mm = String(d.getMonth() + 1).padStart(2, '0')
+      const dd = String(d.getDate()).padStart(2, '0')
+      sundays.push(`${mm}/${dd}/${d.getFullYear()}`)
+    }
+    return sundays
+  }, [allApproved, month, year, viewMode, dateFrom, dateTo])
 
   // Group offerings by date (for combine mode)
   const groupedOfferings = useMemo(() => {
@@ -890,7 +895,7 @@ export function ReportsPage() {
   const filteredGrandTotalSum = catList.reduce((sum, c) => sum + (filteredGrandTotal[c.key] || 0), 0)
 
   // Reset drive status when period changes
-  useEffect(() => { setDriveStatus(null); setPeriodNote('') }, [viewMode, month, year, dateFrom, dateTo])
+  useEffect(() => { setDriveStatus(null) }, [viewMode, month, year, dateFrom, dateTo])
 
   const periodLabel = viewMode === 'monthly'
     ? `${MONTHS[month]} ${year}`
@@ -909,9 +914,58 @@ export function ReportsPage() {
   // The email panel holds a copy of its offering, so re-read it to pick up saved notes
   const latest = (list: ApprovedOffering[]) =>
     expandGroups(list).map(o => allApproved?.find(a => a.id === o.id) || o)
-  const cardNotes = (o: ApprovedOffering) => noteLines(collectNotes(latest([o]), noteOptions))
-  const periodNotes = (list: ApprovedOffering[]) => noteLines(
-    collectNotes(list, noteOptions), formatDate, noteOptions.includeAdditional ? periodNote : '')
+  const periodKey = 'period:' + (viewMode === 'monthly'
+    ? `${year}-${String(month + 1).padStart(2, '0')}`
+    : viewMode === 'yearly' ? `${year}` : `${dateFrom}..${dateTo}`)
+  const categories = catList.map(c => c.key)
+  const cardNotes = (o: ApprovedOffering) => noteLines(latest([o]), noteOptions, { categories })
+  const periodNotes = (list: ApprovedOffering[]) => noteLines(list, noteOptions, {
+    categories, formatDate, periodNote: annotations.value(periodKey),
+  })
+
+  const sundayKey = (date: string) => {
+    const [m, d, y] = date.split('/')
+    return `sunday:${y}-${m}-${d}`
+  }
+  const missingFields = missingSundays.map(date => ({
+    key: sundayKey(date), label: date, value: annotations.value(sundayKey(date)),
+  }))
+  const missingReason = (value: string) => value.trim() || 'No offering recorded'
+  const summaryNotes = () => [
+    ...periodNotes(offerings),
+    ...(noteOptions.includeMissing && missingFields.length > 0
+      ? ['<b>Missing Sundays</b>', ...missingFields.map(m => `${m.label} — ${missingReason(m.value)}`)]
+      : []),
+  ]
+
+  // Report table rows. Missing Sundays are left out when only selected offerings are exported.
+  type ReportRow = { o: ApprovedOffering; missing?: undefined } | { o?: undefined; missing: { date: string; reason: string } }
+  const reportRows = (): ReportRow[] => {
+    const rows: ReportRow[] = exportOfferings.map(o => ({ o }))
+    if (!noteOptions.includeMissing || hasSelection || missingFields.length === 0) return rows
+    rows.push(...missingFields.map(m => ({ missing: { date: m.label, reason: missingReason(m.value) } })))
+    const time = (r: ReportRow) => parseOfferingDate(r.o ? r.o.offering_date : r.missing.date)?.getTime() || 0
+    return rows.sort((a, b) => time(a) - time(b))
+  }
+
+  const pdfTable = (footnoteNums: Map<number, number[]>) => {
+    const span_rows: number[] = []
+    const rows = reportRows().map((r, i) => {
+      if (!r.o) {
+        span_rows.push(i)
+        return [r.missing.date, r.missing.reason, ...catList.map(() => '')]
+      }
+      const o = r.o
+      const dateStr = formatDate(o.offering_date)
+      const nums = footnoteNums.get(o.id)
+      return [
+        nums ? `${dateStr}^${nums.join(',')}` : dateStr,
+        ...catList.map(c => fmt((o as any)[c.key])),
+        '$' + filteredRowTotal(o).toFixed(2),
+      ]
+    })
+    return { rows, span_rows }
+  }
 
   // Export functions
   const printReport = async () => {
@@ -939,16 +993,7 @@ export function ReportsPage() {
         title,
         subtitle: exportLabel,
         headers: ['Date', ...catList.map(c => c.label), 'Total'],
-        rows: exportOfferings.map(o => {
-          const dateStr = formatDate(o.offering_date)
-          const nums = offeringFootnoteNums.get(o.id)
-          const dateWithFootnote = nums ? `${dateStr}^${nums.join(',')}` : dateStr
-          return [
-            dateWithFootnote,
-            ...catList.map(c => fmt((o as any)[c.key])),
-            '$' + filteredRowTotal(o).toFixed(2),
-          ]
-        }),
+        ...pdfTable(offeringFootnoteNums),
         footer_row: [
           'Total',
           ...catList.map(c => '$' + (filteredGrandTotal[c.key] || 0).toFixed(2)),
@@ -990,16 +1035,7 @@ export function ReportsPage() {
         title,
         subtitle: exportLabel,
         headers: ['Date', ...catList.map(c => c.label), 'Total'],
-        rows: exportOfferings.map(o => {
-          const dateStr = formatDate(o.offering_date)
-          const nums = offeringFootnoteNums.get(o.id)
-          const dateWithFootnote = nums ? `${dateStr}^${nums.join(',')}` : dateStr
-          return [
-            dateWithFootnote,
-            ...catList.map(c => fmt((o as any)[c.key])),
-            '$' + filteredRowTotal(o).toFixed(2),
-          ]
-        }),
+        ...pdfTable(offeringFootnoteNums),
         footer_row: [
           'Total',
           ...catList.map(c => '$' + (filteredGrandTotal[c.key] || 0).toFixed(2)),
@@ -1243,7 +1279,7 @@ export function ReportsPage() {
             rows: catList.filter(c => filteredGrandTotal[c.key] > 0).map(c => [c.label, '$' + filteredGrandTotal[c.key].toFixed(2)]),
             total: '$' + filteredGrandTotalSum.toFixed(2),
           }],
-          notes: periodNotes(offerings),
+          notes: summaryNotes(),
           accent_color: accentColors.card || accentColors.report || '#16a34a',
         }),
       })
@@ -1276,7 +1312,7 @@ export function ReportsPage() {
             rows: catList.filter(c => filteredGrandTotal[c.key] > 0).map(c => [c.label, '$' + filteredGrandTotal[c.key].toFixed(2)]),
             total: '$' + filteredGrandTotalSum.toFixed(2),
           }],
-          notes: periodNotes(offerings),
+          notes: summaryNotes(),
           accent_color: accentColors.card || accentColors.report || '#16a34a',
           upload_to_drive: true,
         }),
@@ -1314,8 +1350,13 @@ export function ReportsPage() {
       }
     }
 
-    const rows = exportOfferings.map((o, i) => {
+    const rows = reportRows().map((r, i) => {
       const bg = i % 2 === 0 ? '#ffffff' : '#f8fafc'
+      if (!r.o) {
+        return '<tr style="background:' + bg + '"><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;white-space:nowrap;text-align:left">' + r.missing.date + '</td>' +
+          '<td colspan="' + (catList.length + 1) + '" style="padding:7px 10px;border-bottom:1px solid #e5e7eb;color:#b45309;text-align:left">' + formatNoteHtml(r.missing.reason) + '</td></tr>'
+      }
+      const o = r.o
       const dateStr = formatDate(o.offering_date)
       const nums = offeringFootnoteNums.get(o.id)
       const dateWithFootnote = nums ? `${dateStr}<sup style="font-size:9px">${nums.join(',')}</sup>` : dateStr
@@ -1358,8 +1399,9 @@ export function ReportsPage() {
 
   const exportCsv = () => {
     const hdrs = 'Date,' + catList.map(c => c.label).join(',') + ',Total\n'
-    const rows = exportOfferings.map(o =>
-      `${o.offering_date || ''},${catList.map(c => (o as any)[c.key]).join(',')},${filteredRowTotal(o)}`
+    const rows = reportRows().map(r => r.o
+      ? `${r.o.offering_date || ''},${catList.map(c => (r.o as any)[c.key]).join(',')},${filteredRowTotal(r.o)}`
+      : `${r.missing.date},"${r.missing.reason.replace(/"/g, '""')}"`
     ).join('\n')
     const totalsRow = `Total,${catList.map(c => filteredGrandTotal[c.key] || 0).join(',')},${filteredGrandTotalSum}`
     const blob = new Blob([hdrs + rows + '\n' + totalsRow], { type: 'text/csv' })
@@ -1379,13 +1421,17 @@ export function ReportsPage() {
     : emailTarget?.type === 'summary'
     ? offerings
     : exportOfferings
+  const isCardScope = !!singleCard || emailTarget?.type === 'cards-multi'
   const notesPanel = (
     <NotesPanel
       offerings={latest(noteScope)}
       options={noteOptions}
       onChange={setNoteOptions}
-      periodNote={periodNote}
-      onPeriodNoteChange={singleCard || emailTarget?.type === 'cards-multi' ? undefined : setPeriodNote}
+      periodNote={isCardScope ? undefined : { key: periodKey, label: periodLabel, value: annotations.value(periodKey) }}
+      missing={isCardScope || (hasSelection && emailTarget?.type !== 'summary') ? undefined : missingFields}
+      onAnnotationChange={annotations.setDraft}
+      onAnnotationSave={annotations.save}
+      annotationError={annotations.error}
       formatDate={formatDate}
     />
   )
@@ -1708,7 +1754,7 @@ export function ReportsPage() {
                     const footerTemplate = emailFooterText || 'Generated by OTS'
                     const footer = resolveEmailTemplate(footerTemplate, emailTarget.type, o?.offering_date)
                     if (emailTarget.type === 'report') sendEmail(buildEmailReportHtml(footer))
-                    else if (emailTarget.type === 'summary') sendEmail(buildEmailSummaryCard(title, periodLabel, offerings, catList, accentColors.card, footer, periodNotes(offerings)))
+                    else if (emailTarget.type === 'summary') sendEmail(buildEmailSummaryCard(title, periodLabel, offerings, catList, accentColors.card, footer, summaryNotes()))
                     else if (emailTarget.type === 'cards-multi') {
                       const selected = offerings.filter(o => selectedOfferings.has(o.id))
                       const cardsHtml = selected.map(o => {

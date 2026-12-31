@@ -38,6 +38,7 @@
 | `offering_checks` | Bank check details linked to offerings (ON DELETE CASCADE) |
 | `app_users` | Application users with roles, linked to auth.users |
 | `app_settings` | Key-value config store with category, label, description |
+| `report_annotations` | Saved reasons for missing Sundays and per-period report notes |
 | `activity_log` | Immutable audit trail (INSERT only, no UPDATE) |
 
 ## Settings Categories
