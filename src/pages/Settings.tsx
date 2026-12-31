@@ -43,6 +43,8 @@ const SENSITIVE_FIELDS = ['google_drive_credentials', 'smtp_password', 'anthropi
 const FILE_PICKER_FIELDS = ['google_drive_credentials']
 // Fields that use Drive folder picker
 const FOLDER_PICKER_FIELDS = ['drive_images_folder_id', 'drive_reports_folder_id']
+// Edited by their own controls, so not repeated as raw text fields
+const HIDDEN_FIELDS = ['email_groups', 'app_theme', 'report_accent_color', 'card_accent_color']
 // Read-only usage stats (shown as card, not editable)
 const USAGE_FIELDS = ['api_total_input_tokens', 'api_total_output_tokens', 'api_total_scans', 'api_total_cost']
 // Filename template fields (custom rendering with live preview)
@@ -179,7 +181,7 @@ export function SettingsPage() {
     },
   })
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!settings) return
     const updates: Record<string, string> = {}
     for (const s of settings) {
@@ -188,7 +190,7 @@ export function SettingsPage() {
       }
     }
     if (Object.keys(updates).length > 0) {
-      saveMutation.mutate(updates)
+      await saveMutation.mutateAsync(updates)
     } else {
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
@@ -341,7 +343,7 @@ export function SettingsPage() {
         <>
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <div className="divide-y divide-border">
-            {tabSettings.filter(s => !USAGE_FIELDS.includes(s.key)).map(setting => {
+            {tabSettings.filter(s => !USAGE_FIELDS.includes(s.key) && !HIDDEN_FIELDS.includes(s.key)).map(setting => {
               const isSensitive = SENSITIVE_FIELDS.includes(setting.key)
               const isTextarea = TEXTAREA_FIELDS.includes(setting.key)
               const isVisible = !isSensitive || showSensitive[setting.key]
@@ -626,6 +628,9 @@ export function SettingsPage() {
             })}
           </div>
 
+          {saveMutation.error && (
+            <p className="px-5 py-2 text-xs text-destructive">Could not save: {(saveMutation.error as Error).message}</p>
+          )}
           {/* Test + Save bar */}
           <div className="px-5 py-3 border-t border-border flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -647,7 +652,7 @@ export function SettingsPage() {
                   <CheckCircle className="w-4 h-4" /> Saved
                 </span>
               )}
-              <button onClick={handleSave} disabled={saveMutation.isPending || !hasChanges}
+              <button onClick={() => { handleSave().catch(() => {}) }} disabled={saveMutation.isPending || !hasChanges}
                 className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 cursor-pointer disabled:opacity-50">
                 {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 {hasChanges ? 'Save' : 'Saved'}
@@ -681,7 +686,7 @@ function AutomationTab() {
 
   // Load email groups for the dropdown
   const { data: emailGroups } = useQuery({
-    queryKey: ['email-groups'],
+    queryKey: ['email_groups'],
     queryFn: async () => {
       const { data } = await supabase.from('app_settings').select('value').eq('key', 'email_groups').single()
       if (data?.value) {
@@ -724,10 +729,15 @@ function AutomationTab() {
     ]
 
     for (const u of updates) {
-      await supabase.from('app_settings').upsert(
+      const { error } = await supabase.from('app_settings').upsert(
         { key: u.key, value: u.value, category: u.category, label: u.label, description: u.description },
         { onConflict: 'key' }
       )
+      if (error) {
+        setSaving(false)
+        alert('Could not save settings: ' + error.message)
+        return
+      }
     }
 
     setSaving(false)
@@ -882,10 +892,11 @@ function EmailGroupsSection() {
   const persistGroups = async (next: EmailGroup[]) => {
     setSaving(true)
     try {
-      await supabase.from('app_settings').upsert(
+      const { error } = await supabase.from('app_settings').upsert(
         { key: 'email_groups', value: JSON.stringify(next), category: 'email', label: 'Email Groups', description: 'Saved recipient groups for email reports' },
         { onConflict: 'key' }
       )
+      if (error) alert('Could not save email groups: ' + error.message)
       queryClient.invalidateQueries({ queryKey: ['email_groups'] })
     } finally { setSaving(false) }
   }
@@ -1181,20 +1192,25 @@ function ThemesTab() {
 
   const saveColors = async () => {
     // Use upsert to create rows if they don't exist
-    await supabase.from('app_settings').upsert({
+    const { error: reportError } = await supabase.from('app_settings').upsert({
       key: 'report_accent_color',
       value: reportColor,
       category: 'general',
       label: 'Report Accent Color',
       description: 'Header and footer color for offering report PDFs and emails'
     })
-    await supabase.from('app_settings').upsert({
+    const { error: cardError } = await supabase.from('app_settings').upsert({
       key: 'card_accent_color',
       value: cardColor,
       category: 'general',
       label: 'Card Accent Color',
       description: 'Accent color for weekly cards, check contributions, and year-end PDFs'
     })
+    const failed = reportError || cardError
+    if (failed) {
+      alert('Could not save colors: ' + failed.message)
+      return
+    }
     // Invalidate both the general settings query and the accent-colors query
     queryClient.invalidateQueries({ queryKey: ['settings'] })
     queryClient.invalidateQueries({ queryKey: ['settings', 'accent-colors'] })

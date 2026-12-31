@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-WANTED = {'_format_note', '_notes_markup', '_notes_flowables', '_generate_pdf', '_generate_cards_pdf', '_build_card_html'}
+WANTED = {'_format_note', '_notes_markup', '_notes_flowables', '_generate_pdf', '_generate_cards_pdf', '_build_card_html', '_parse_date', '_iso_date', '_parse_check_note'}
 tree = ast.parse((Path(__file__).parents[1] / 'main.py').read_text())
 app = {'Optional': Optional, 'datetime': datetime, 'html': html, 're': re}
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n, 'name', '') in WANTED], type_ignores=[]), 'main.py', 'exec'), app)
@@ -31,6 +31,16 @@ class ReportOutputTest(unittest.TestCase):
         body = app['_build_card_html']({'general': 1, 'report_notes': '<b>Hi</b>', 'scan_data': {'notes': 'SECRET'}}, 'C')
         self.assertIn('<b>Hi</b>', body)
         self.assertNotIn('SECRET', body)
+
+    def test_both_stored_date_formats(self):
+        self.assertEqual(app['_iso_date']('12/27/2026'), '2026-12-27')
+        self.assertEqual(app['_iso_date']('2026-12-27'), '2026-12-27')
+        self.assertIsNone(app['_parse_date']('unclear'))
+
+    def test_check_notes_keep_full_names(self):
+        parse = app['_parse_check_note']
+        self.assertEqual(parse('Check #12 from Dr. A. Smith - Tithe'), ('12', 'Dr. A. Smith', 'Tithe'))
+        self.assertEqual(parse('Check #7 from Mary-Jane Roy. Amount is faint'), ('7', 'Mary-Jane Roy', ''))
 
 
 if __name__ == '__main__':

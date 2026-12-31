@@ -241,7 +241,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setPresetState(name)
     localStorage.setItem(STORAGE_KEY, name)
     applyPreset(name)
-    await supabase.from('app_settings').update({ value: name }).eq('key', 'app_theme')
+    // Upsert: no migration creates this row, so an update alone saved nothing on a new database
+    await supabase.from('app_settings').upsert(
+      { key: 'app_theme', value: name, category: 'themes', label: 'App Theme' },
+      { onConflict: 'key' }
+    )
     queryClient.invalidateQueries({ queryKey: ['settings', 'app_theme'] })
   }
 

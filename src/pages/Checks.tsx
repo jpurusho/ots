@@ -7,6 +7,8 @@ import { Loader2, Receipt, Users, DollarSign, Wallet, ArrowLeft, Trash2, Search,
 import { openReport } from '@/lib/print-utils'
 import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
+import { parseOfferingDate as parseDate, dateTime, localIsoDate } from '@/lib/dates'
+import { escapeHtml } from '@/lib/report-notes'
 
 interface Check {
   id: number
@@ -70,16 +72,7 @@ export function ChecksPage() {
   const [dateTo, setDateTo] = useState('')
   const [filterText, setFilterText] = useState('')
 
-  const parseDate = (d: string | null): Date | null => {
-    if (!d) return null
-    const slash = d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
-    if (slash) return new Date(+slash[3], +slash[1] - 1, +slash[2])
-    const iso = d.match(/^(\d{4})-(\d{2})-(\d{2})/)
-    if (iso) return new Date(+iso[1], +iso[2] - 1, +iso[3])
-    return null
-  }
-
-  const { data: checks, isLoading } = useQuery({
+  const { data: everyCheck, isLoading } = useQuery({
     queryKey: ['offering-checks'],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -94,6 +87,10 @@ export function ChecksPage() {
       })) as Check[]
     },
   })
+
+  // Like Reports, totals count approved offerings only
+  const checks = useMemo(() => everyCheck?.filter(c => c.offering_status === 'approved'), [everyCheck])
+  const awaitingApproval = (everyCheck?.length || 0) - (checks?.length || 0)
 
   // Filter checks by date range and search
   const allChecks = useMemo(() => {
@@ -151,33 +148,44 @@ export function ChecksPage() {
   const contributors = [...contributorMap.values()].sort((a, b) => b.total - a.total)
 
   // Year-end
-  const yearChecks = (checks || []).filter(c => {
-    const d = c.offering_date
-    if (!d) return false
-    const m = d.match(/(\d{4})/)
-    return m && parseInt(m[1]) === statementsYear
-  })
+  const years = [...new Set([
+    new Date().getFullYear(),
+    ...(checks || []).flatMap(c => parseDate(c.offering_date)?.getFullYear() ?? []),
+  ])].sort((a, b) => a - b)
+  const yearChecks = (checks || []).filter(c => parseDate(c.offering_date)?.getFullYear() === statementsYear)
   const yearMap = new Map<string, { payer_name: string; total: number; count: number; firstDate: string; lastDate: string }>()
   for (const c of yearChecks) {
     const name = c.payer_name || 'Unknown'
     const existing = yearMap.get(name) || { payer_name: name, total: 0, count: 0, firstDate: c.offering_date || '', lastDate: c.offering_date || '' }
     existing.total += c.amount || 0
     existing.count += 1
-    if (c.offering_date && c.offering_date < existing.firstDate) existing.firstDate = c.offering_date
-    if (c.offering_date && c.offering_date > existing.lastDate) existing.lastDate = c.offering_date
+    if (dateTime(c.offering_date) < dateTime(existing.firstDate)) existing.firstDate = c.offering_date!
+    if (dateTime(c.offering_date) > dateTime(existing.lastDate)) existing.lastDate = c.offering_date!
     yearMap.set(name, existing)
   }
   const yearStatements = [...yearMap.values()].sort((a, b) => b.total - a.total)
 
   // Selected contributor detail
-  const selectedContrib = selectedContributor ? contributorMap.get(selectedContributor) : null
+  const detailChecks = (tab === 'statements' ? yearChecks : allChecks)
+    .filter(c => (c.payer_name || 'Unknown') === selectedContributor)
+  const selectedContrib: Contributor | null = detailChecks.length === 0 ? null : {
+    payer_name: selectedContributor!,
+    total: detailChecks.reduce((s, c) => s + (c.amount || 0), 0),
+    count: detailChecks.length,
+    categories: detailChecks.reduce<Record<string, number>>((acc, c) => {
+      const cat = c.category || 'general'
+      acc[cat] = (acc[cat] || 0) + (c.amount || 0)
+      return acc
+    }, {}),
+    checks: detailChecks,
+  }
 
   // HTML builders (reusable for print, Drive upload)
   const buildContributorHtml = (contrib: Contributor) => {
     const rows = contrib.checks.map(c =>
-      '<tr><td>' + (c.offering_date || '—') + '</td><td>' + (c.check_number || '—') +
-      '</td><td>' + (c.bank_name || '—') + '</td><td>' + ((c.category || 'general').replace('_', ' ')) +
-      '</td><td>' + (c.memo || '—') + '</td><td class="right">' + fmt(c.amount || 0) + '</td></tr>'
+      '<tr><td>' + (c.offering_date || '—') + '</td><td>' + escapeHtml(c.check_number || '—') +
+      '</td><td>' + escapeHtml(c.bank_name || '—') + '</td><td>' + ((c.category || 'general').replace('_', ' ')) +
+      '</td><td>' + escapeHtml(c.memo || '—') + '</td><td class="right">' + fmt(c.amount || 0) + '</td></tr>'
     ).join('')
     return '<table><thead><tr><th>Date</th><th>Check #</th><th>Bank</th><th>Category</th><th>Memo</th><th class="right">Amount</th></tr></thead>' +
       '<tbody>' + rows + '</tbody>' +
@@ -185,7 +193,7 @@ export function ChecksPage() {
   }
 
   const getPdfData = () => {
-    const today = new Date().toISOString().split('T')[0]
+    const today = localIsoDate()
     if (tab === 'statements') {
       return {
         title: churchName + ' — Year-End Summary',
@@ -225,7 +233,8 @@ export function ChecksPage() {
     const headers = 'Payer,Check #,Date,Category,Memo,Amount\n'
     const rows = allChecks.map(c =>
       [c.payer_name || '', c.check_number || '', c.offering_date || '',
-       c.category || '', c.memo || '', c.amount || 0].join(',')
+       c.category || '', c.memo || '', c.amount || 0]
+        .map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')
     ).join('\n')
     const blob = new Blob([headers + rows], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
@@ -333,7 +342,11 @@ export function ChecksPage() {
         <p className="text-muted text-sm">Track individual check contributions and generate statements</p>
       </div>
 
-      {allChecks.length === 0 ? (
+      {awaitingApproval > 0 && (
+        <p className="text-xs text-warning">{awaitingApproval} check{awaitingApproval !== 1 ? 's are' : ' is'} not shown until the offering is approved.</p>
+      )}
+
+      {!checks?.length ? (
         <div className="rounded-xl border border-border bg-card p-10 text-center">
           <Receipt className="w-10 h-10 mx-auto text-muted mb-3" />
           <p className="text-muted font-medium">No check contributions yet</p>
@@ -444,7 +457,7 @@ export function ChecksPage() {
                 <tbody className="divide-y divide-border">
                   {allChecks.map(c => (
                     <tr key={c.id} className="hover:bg-muted-foreground/5 cursor-pointer"
-                      onClick={() => { setSelectedContributor(c.payer_name); }}>
+                      onClick={() => { setSelectedContributor(c.payer_name || 'Unknown'); }}>
                       <td className="px-4 py-2 font-medium text-primary">{c.payer_name || 'Unknown'}</td>
                       <td className="px-4 py-2 text-muted">{c.check_number || '—'}</td>
                       <td className="px-4 py-2 text-xs">{c.offering_date || '—'}</td>
@@ -510,7 +523,7 @@ export function ChecksPage() {
               <div className="flex items-center gap-3">
                 <select value={statementsYear} onChange={e => setStatementsYear(Number(e.target.value))}
                   className="px-3 py-1.5 text-sm rounded-lg border border-border bg-background">
-                  {[2024, 2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}
+                  {years.map(y => <option key={y} value={y}>{y}</option>)}
                 </select>
                 <span className="text-sm text-muted">{yearStatements.length} contributors</span>
               </div>

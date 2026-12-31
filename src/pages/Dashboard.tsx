@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
+import { parseOfferingDate } from '@/lib/dates'
 import { useAuth } from '@/lib/auth-context'
 import { Loader2, Upload, ClipboardCheck, DollarSign, Calendar } from 'lucide-react'
 
@@ -20,21 +21,25 @@ export function DashboardPage() {
     },
   })
 
-  // Approved this month
-  const { data: approvedThisMonth } = useQuery({
-    queryKey: ['offerings', 'approved-month'],
+  // This month's approved offerings, by offering date (as on Reports)
+  const { data: monthOfferings } = useQuery({
+    queryKey: ['offerings', 'month'],
     queryFn: async () => {
-      const now = new Date()
-      const firstOfMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-      const { count, error } = await supabase
+      const { data, error } = await supabase
         .from('offerings')
-        .select('*', { count: 'exact', head: true })
+        .select('offering_date, general, cash, sunday_school, building_fund, misc')
         .eq('status', 'approved')
-        .gte('locked_at', firstOfMonth)
       if (error) throw error
-      return count || 0
+      const now = new Date()
+      return (data || []).filter(o => {
+        const d = parseOfferingDate(o.offering_date)
+        return d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+      })
     },
   })
+  const approvedThisMonth = monthOfferings?.length
+  const monthTotal = monthOfferings?.reduce((sum, o) =>
+    sum + (o.general || 0) + (o.cash || 0) + (o.sunday_school || 0) + (o.building_fund || 0) + (o.misc || 0), 0)
 
   // Total offerings (all time, approved)
   const { data: totalOfferings } = useQuery({
@@ -46,25 +51,6 @@ export function DashboardPage() {
         .eq('status', 'approved')
       if (error) throw error
       return count || 0
-    },
-  })
-
-  // Total amount this month
-  const { data: monthTotal } = useQuery({
-    queryKey: ['offerings', 'month-total'],
-    queryFn: async () => {
-      const now = new Date()
-      const firstOfMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-      const { data, error } = await supabase
-        .from('offerings')
-        .select('general, cash, sunday_school, building_fund, misc')
-        .eq('status', 'approved')
-        .gte('locked_at', firstOfMonth)
-      if (error) throw error
-      return (data || []).reduce((sum, o) =>
-        sum + (o.general || 0) + (o.cash || 0) + (o.sunday_school || 0) + (o.building_fund || 0) + (o.misc || 0),
-        0
-      )
     },
   })
 

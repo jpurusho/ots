@@ -596,9 +596,20 @@ export function ReviewPage() {
         })
         .eq('id', id)
       if (error) throw error
+
+      // A check image has one check whose amount is the offering's category total
+      const { data: linked } = await supabase.from('offering_checks').select('id').eq('offering_id', id)
+      const category = Number(values.building_fund) > 0 ? 'building_fund' : Number(values.general) > 0 ? 'general' : null
+      if (linked?.length === 1 && category) {
+        const { error: checkError } = await supabase.from('offering_checks')
+          .update({ amount: Number(values[category]), category, modified_at: new Date().toISOString() })
+          .eq('id', linked[0].id)
+        if (checkError) throw checkError
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['offerings'] })
+      queryClient.invalidateQueries({ queryKey: ['offering-checks'] })
       setEditMode(false)
     },
   })

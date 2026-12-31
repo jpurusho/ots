@@ -195,7 +195,7 @@ async def scan_offering(req: ScanRequest):
 
     update = {
         "title": item.get("title"),
-        "offering_date": item.get("date"),
+        "offering_date": _iso_date(item.get("date")),
         "date_conf": item.get("date_confidence"),
         "general": categories.get("general") or 0,
         "cash": categories.get("cash") or 0,
@@ -220,18 +220,11 @@ async def scan_offering(req: ScanRequest):
     if isinstance(scan_data, dict):
         raw_notes = scan_data.get("notes", "") or ""
 
-    combined_notes = f"{notes_text} {raw_notes}"
-
     # Look for check pattern in notes
-    check_match = re.search(
-        r'[Cc]heck\s*#?\s*(\d+)\s*(?:from|by)\s+([^-–—\n]+?)(?:\s*[-–—]\s*(.+?))?(?:\.|$)',
-        combined_notes
-    )
+    check_match = _parse_check_note(raw_notes) or _parse_check_note(notes_text)
 
     if check_match:
-        check_number = check_match.group(1)
-        payer_name = check_match.group(2).strip()
-        memo = (check_match.group(3) or "").strip()
+        check_number, payer_name, memo = check_match
 
         # Determine category and amount from the offering
         check_amount = 0
@@ -250,6 +243,8 @@ async def scan_offering(req: ScanRequest):
             ).hexdigest()
 
             try:
+                # A rescan replaces this offering's check instead of adding a second one
+                supabase.table("offering_checks").delete().eq("offering_id", req.offering_id).execute()
                 supabase.table("offering_checks").upsert({
                     "offering_id": req.offering_id,
                     "check_number": check_number,
@@ -277,7 +272,8 @@ async def scan_offering(req: ScanRequest):
                              ("api_total_scans", 1), ("api_total_cost", cost)]:
                 current = _get_setting(key)
                 new_val = float(current or 0) + val
-                supabase.table("app_settings").update({"value": str(new_val)}).eq("key", key).execute()
+                supabase.table("app_settings").upsert(
+                    {"key": key, "value": str(new_val), "category": "ai"}, on_conflict="key").execute()
         except Exception as e:
             print(f"[Scan] Usage tracking failed: {e}")
 
@@ -334,7 +330,36 @@ from drive_service import (
 def _get_setting(key: str) -> str:
     """Get a setting value from Supabase."""
     result = supabase.table("app_settings").select("value").eq("key", key).maybe_single().execute()
-    return result.data.get("value", "") if result.data else ""
+    # maybe_single() returns None, not an empty result, when the row is missing
+    return (result.data.get("value") or "") if result and result.data else ""
+
+
+def _parse_date(value):
+    """offering_date is text in either MM/DD/YYYY or YYYY-MM-DD."""
+    from datetime import datetime
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime((value or "").strip(), fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _iso_date(value):
+    parsed = _parse_date(value)
+    return parsed.strftime("%Y-%m-%d") if parsed else value
+
+
+def _parse_check_note(text: str):
+    """(check number, payer, memo) from a line like 'Check #12 from Dr. A. Smith - Tithe'."""
+    match = re.search(
+        r"[Cc]heck\s*#?\s*(\d+)\s*(?:from|by)\s+([^\n]+?)(?:\s+[-–—]\s+([^\n]+?))?"
+        r"(?:(?<!Dr)(?<!Mr)(?<!Ms)(?<!Mrs)(?<!\b[A-Z])\.(?=\s|$)|(?=\n|$))",
+        text,
+    )
+    if not match:
+        return None
+    return match.group(1), match.group(2).strip(), (match.group(3) or "").strip()
 
 
 class DriveTestRequest(BaseModel):
@@ -1347,16 +1372,15 @@ def _check_auto_approve(offering: dict) -> bool:
 
 
 def _get_offerings_for_week(offering_date: str) -> list:
-    """Get all offerings for the same week (Sunday) as the given date."""
-    try:
-        dt = datetime.strptime(offering_date, "%Y-%m-%d")
-    except ValueError:
+    """All offerings in the same Sunday-to-Saturday week. Dates are compared parsed, not as text."""
+    dt = _parse_date(offering_date)
+    if not dt:
         return []
-    sunday = dt - timedelta(days=dt.weekday() + 1) if dt.weekday() != 6 else dt
-    week_start = sunday.strftime("%Y-%m-%d")
-    week_end = (sunday + timedelta(days=6)).strftime("%Y-%m-%d")
-    result = supabase.table("offerings").select("*").gte("offering_date", week_start).lte("offering_date", week_end).execute()
-    return result.data or []
+    start = dt - timedelta(days=(dt.weekday() + 1) % 7)
+    end = start + timedelta(days=6)
+    result = supabase.table("offerings").select("*").order("created_at", desc=True).limit(1000).execute()
+    return [o for o in (result.data or [])
+            if (d := _parse_date(o.get("offering_date"))) and start <= d <= end]
 
 
 @app.post("/api/automation/auto-email")
@@ -1393,7 +1417,7 @@ async def auto_email_offering(req: AutoEmailRequest):
             return {"success": False, "error": "No offering date for weekly check"}
 
         week_offerings = _get_offerings_for_week(offering["offering_date"])
-        all_approved = all(o.get("status") == "approved" for o in week_offerings)
+        all_approved = bool(week_offerings) and all(o.get("status") == "approved" for o in week_offerings)
 
         if not all_approved:
             pending_count = sum(1 for o in week_offerings if o.get("status") != "approved")
@@ -1402,7 +1426,7 @@ async def auto_email_offering(req: AutoEmailRequest):
         # Only send batch if we haven't already sent it for this week
         # Check activity log for a batch email marker for this week
         try:
-            dt = datetime.strptime(offering["offering_date"], "%Y-%m-%d")
+            dt = _parse_date(offering["offering_date"]) or datetime.strptime(offering["offering_date"], "%Y-%m-%d")
             sunday = dt - timedelta(days=dt.weekday() + 1) if dt.weekday() != 6 else dt
             week_start = sunday.strftime("%Y-%m-%d")
         except ValueError:
@@ -1568,7 +1592,7 @@ async def run_pipeline(req: RunPipelineRequest):
 
             # Check if we already sent batch email for this week
             try:
-                dt = datetime.strptime(date, "%Y-%m-%d")
+                dt = _parse_date(date) or datetime.strptime(date, "%Y-%m-%d")
                 sunday = dt - timedelta(days=dt.weekday() + 1) if dt.weekday() != 6 else dt
                 week_start = sunday.strftime("%Y-%m-%d")
             except ValueError:

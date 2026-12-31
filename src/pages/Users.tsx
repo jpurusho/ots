@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context'
 import { isElectron, getElectronAPI } from '@/lib/electron-compat'
 import { useEnv } from '@/lib/env-context'
 import { getBackendUrl } from '@/lib/backend'
+import { logActivity } from '@/lib/activity'
 import { UserPlus, Shield, ShieldOff, Loader2, Trash2, Users, Send, Copy, Check, Clock, CheckCircle, Mail } from 'lucide-react'
 import type { AppUser } from '@/types/database'
 
@@ -47,12 +48,15 @@ export function UsersPage() {
     },
   })
 
+  const emailOf = (id: string) => users?.find(u => u.id === id)?.email || id
+
   const addUserMutation = useMutation({
     mutationFn: async ({ email, name, role }: { email: string; name: string; role: string }) => {
       const { error } = await supabase
         .from('app_users')
         .insert({ email, name: name || email.split('@')[0], role, is_active: true })
       if (error) throw error
+      logActivity(appUser?.email || null, 'add_user', `Added ${email} as ${role}`, 'user')
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] })
@@ -70,6 +74,7 @@ export function UsersPage() {
         .update({ role: newRole })
         .eq('id', id)
       if (error) throw error
+      logActivity(appUser?.email || null, 'change_role', `Changed ${emailOf(id)} to ${newRole}`, 'user', id)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
@@ -81,14 +86,18 @@ export function UsersPage() {
         .update({ is_active: !is_active })
         .eq('id', id)
       if (error) throw error
+      logActivity(appUser?.email || null, is_active ? 'deactivate_user' : 'activate_user',
+        `${is_active ? 'Deactivated' : 'Activated'} ${emailOf(id)}`, 'user', id)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
 
   const deleteUserMutation = useMutation({
     mutationFn: async (id: string) => {
+      const email = emailOf(id)
       const { error } = await supabase.from('app_users').delete().eq('id', id)
       if (error) throw error
+      logActivity(appUser?.email || null, 'delete_user', `Deleted ${email}`, 'user', id)
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
@@ -96,7 +105,7 @@ export function UsersPage() {
   const handleAddUser = (e: React.FormEvent) => {
     e.preventDefault()
     if (!newEmail.trim()) return
-    addUserMutation.mutate({ email: newEmail.trim(), name: newName.trim(), role: newRole })
+    addUserMutation.mutate({ email: newEmail.trim().toLowerCase(), name: newName.trim(), role: newRole })
   }
 
   const generateInvite = async (user: AppUser, env: 'prod' | 'test') => {
@@ -240,6 +249,10 @@ export function UsersPage() {
         )}
       </form>
 
+      {[toggleRoleMutation, toggleActiveMutation, deleteUserMutation].map((m, i) => m.error && (
+        <p key={i} className="text-xs text-destructive">{(m.error as Error).message}</p>
+      ))}
+
       {/* User list */}
       <div className="rounded-xl border border-border overflow-hidden">
         <div className="px-4 py-3 bg-card border-b border-border flex items-center gap-2">
@@ -327,7 +340,7 @@ export function UsersPage() {
           <div className="bg-card border border-border rounded-xl p-6 max-w-lg w-full mx-4 space-y-4" onClick={e => e.stopPropagation()}>
             <h2 className="text-lg font-semibold">Invite {inviteModal.user.name || inviteModal.user.email}</h2>
             <p className="text-sm text-muted">
-              Send this link to the user. It contains the {inviteModal.env.toUpperCase()} database connection — no secrets, just the public URL and anon key.
+              Send this link only to the person invited. It contains the {inviteModal.env.toUpperCase()} database connection, including the service key when one is configured, which gives full access to the data.
             </p>
 
             {/* Invite link */}

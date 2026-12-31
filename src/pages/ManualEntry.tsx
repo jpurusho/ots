@@ -4,34 +4,8 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { Save, Loader2, CheckCircle, PenLine } from 'lucide-react'
 import { logActivity } from '@/lib/activity'
-
-/**
- * Parse an expression like "10x2+100x5" or "10*2 + 100*5" or just "250"
- * Supports: ×, x, X, * for multiplication; + for addition
- */
-function parseExpression(expr: string): number {
-  if (!expr || !expr.trim()) return 0
-  const cleaned = expr.trim()
-
-  // If it's just a plain number
-  const plain = parseFloat(cleaned)
-  if (!isNaN(plain) && /^\d+\.?\d*$/.test(cleaned)) return plain
-
-  // Split by + and evaluate each term
-  const terms = cleaned.split(/\s*\+\s*/)
-  let total = 0
-  for (const term of terms) {
-    // Check for multiplication: "10x2", "100*5", "20×3"
-    const multMatch = term.trim().match(/^(\d+\.?\d*)\s*[×xX*]\s*(\d+\.?\d*)$/)
-    if (multMatch) {
-      total += parseFloat(multMatch[1]) * parseFloat(multMatch[2])
-    } else {
-      const val = parseFloat(term.trim())
-      if (!isNaN(val)) total += val
-    }
-  }
-  return total
-}
+import { parseAmount } from '@/lib/amounts'
+import { localIsoDate } from '@/lib/dates'
 
 export function ManualEntryPage() {
   const { appUser } = useAuth()
@@ -40,7 +14,7 @@ export function ManualEntryPage() {
 
   const [form, setForm] = useState({
     title: '',
-    offering_date: new Date().toISOString().split('T')[0],
+    offering_date: localIsoDate(),
     general: '',
     cash: '',
     sunday_school: '',
@@ -61,7 +35,7 @@ export function ManualEntryPage() {
           sunday_school: computedValues.sunday_school,
           building_fund: computedValues.building_fund,
           misc: computedValues.misc,
-          notes: form.notes || null,
+          report_notes: form.notes || null,
           source_type: 'manual',
           status: 'scanned',
           created_by_email: appUser?.email || null,
@@ -76,25 +50,33 @@ export function ManualEntryPage() {
       setSaved(true)
       setForm({
         title: '',
-        offering_date: new Date().toISOString().split('T')[0],
+        offering_date: localIsoDate(),
         general: '', cash: '', sunday_school: '', building_fund: '', misc: '', notes: '',
       })
       setTimeout(() => setSaved(false), 3000)
     },
   })
 
+  const amounts = {
+    general: parseAmount(form.general),
+    cash: parseAmount(form.cash),
+    sunday_school: parseAmount(form.sunday_school),
+    building_fund: parseAmount(form.building_fund),
+    misc: parseAmount(form.misc),
+  }
+  const invalid = Object.values(amounts).some(v => v === null)
   const computedValues = {
-    general: parseExpression(form.general),
-    cash: parseExpression(form.cash),
-    sunday_school: parseExpression(form.sunday_school),
-    building_fund: parseExpression(form.building_fund),
-    misc: parseExpression(form.misc),
+    general: amounts.general ?? 0,
+    cash: amounts.cash ?? 0,
+    sunday_school: amounts.sunday_school ?? 0,
+    building_fund: amounts.building_fund ?? 0,
+    misc: amounts.misc ?? 0,
   }
   const total = Object.values(computedValues).reduce((sum, v) => sum + v, 0)
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (total === 0) return
+    if (total === 0 || invalid) return
     mutation.mutate()
   }
 
@@ -148,6 +130,9 @@ export function ManualEntryPage() {
                     onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
                     className="w-full pl-7 pr-3 py-2 text-sm rounded-lg border border-border bg-background" />
                 </div>
+                {amounts[key as keyof typeof amounts] === null && (
+                  <p className="text-xs text-destructive mt-0.5 ml-1">Can't read this amount</p>
+                )}
                 {isExpr && computed > 0 && (
                   <p className="text-xs text-success mt-0.5 ml-1">= ${computed.toFixed(2)}</p>
                 )}
@@ -163,7 +148,7 @@ export function ManualEntryPage() {
 
           {/* Notes */}
           <div>
-            <label className="text-sm font-medium">Notes (optional)</label>
+            <label className="text-sm font-medium">Note (optional, can be included in emails and reports)</label>
             <textarea
               value={form.notes}
               onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
@@ -182,7 +167,7 @@ export function ManualEntryPage() {
             <span className="text-sm text-destructive">{(mutation.error as Error).message}</span>
           )}
           <div className="ml-auto">
-            <button type="submit" disabled={mutation.isPending || total === 0}
+            <button type="submit" disabled={mutation.isPending || total === 0 || invalid}
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 cursor-pointer disabled:opacity-50">
               {mutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               Save Offering

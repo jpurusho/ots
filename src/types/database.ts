@@ -13,6 +13,11 @@ export interface Database {
         Insert: Omit<OfferingCheck, 'id' | 'created_at' | 'modified_at'>
         Update: Partial<Omit<OfferingCheck, 'id'>>
       }
+      report_annotations: {
+        Row: ReportAnnotation
+        Insert: Omit<ReportAnnotation, 'updated_at'> & { updated_at?: string }
+        Update: Partial<ReportAnnotation>
+      }
       app_users: {
         Row: AppUser
         Insert: Partial<AppUser> & Pick<AppUser, 'email'>
@@ -105,6 +110,12 @@ export interface AppUser {
   invited_at: string | null
   invite_env: 'prod' | 'test' | null
   created_at: string
+}
+
+export interface ReportAnnotation {
+  key: string
+  note: string
+  updated_at: string
 }
 
 export interface AppSetting {
