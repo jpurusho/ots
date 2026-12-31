@@ -12,7 +12,7 @@ import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
 import type { EmailGroup } from './Settings'
 import NotesPanel from '@/components/NotesPanel'
-import { collectNotes, expandGroups, labelNote, notesHtml, NOTE_LABELS, type NoteOptions } from '@/lib/report-notes'
+import { collectNotes, expandGroups, noteLines, notesHtml, type NoteOptions } from '@/lib/report-notes'
 
 
 interface ApprovedOffering {
@@ -909,12 +909,9 @@ export function ReportsPage() {
   // The email panel holds a copy of its offering, so re-read it to pick up saved notes
   const latest = (list: ApprovedOffering[]) =>
     expandGroups(list).map(o => allApproved?.find(a => a.id === o.id) || o)
-  const cardNotes = (o: ApprovedOffering) =>
-    collectNotes(latest([o]), noteOptions).map(n => labelNote(NOTE_LABELS[n.kind], n.text))
-  const periodNotes = (list: ApprovedOffering[]) => [
-    ...(noteOptions.includeAdditional && periodNote.trim() ? [periodNote.trim()] : []),
-    ...collectNotes(list, noteOptions).map(n => labelNote(`${formatDate(n.date)} — ${NOTE_LABELS[n.kind]}`, n.text)),
-  ]
+  const cardNotes = (o: ApprovedOffering) => noteLines(collectNotes(latest([o]), noteOptions))
+  const periodNotes = (list: ApprovedOffering[]) => noteLines(
+    collectNotes(list, noteOptions), formatDate, noteOptions.includeAdditional ? periodNote : '')
 
   // Export functions
   const printReport = async () => {

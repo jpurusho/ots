@@ -582,16 +582,36 @@ def _resolve_filename(template_key: str, period: str) -> str:
     return name
 
 
+def _format_note(note: str) -> str:
+    """Escape a note, then restore basic tags and apply "- " bullets and ^1 superscripts (HTML output)."""
+    text = html.escape(note)
+    text = re.sub(r'(?i)&lt;br\s*/?&gt;', '\n', text)
+    text = re.sub(r'(?m)^[ \t]*- ', '• ', text)
+    text = re.sub(r'\^(\d+)', r'<sup>\1</sup>', text)
+    # Only matched pairs become tags; anything else stays visible as typed
+    pair = re.compile(r'(?is)&lt;(b|i|u|sup|sub|strong|em)&gt;(.*?)&lt;/\1&gt;')
+    found = 1
+    while found:
+        text, found = pair.subn(lambda m: f'<{m[1].lower()}>{m[2]}</{m[1].lower()}>', text)
+    return text.replace('\n', '<br>')
+
+
 def _notes_markup(note: str) -> str:
-    """Escape a note for a ReportLab paragraph, then apply "- " bullets and ^1 superscripts."""
-    from xml.sax.saxutils import escape
-    text = re.sub(r'(?m)^[ \t]*- ', '• ', escape(note))
-    text = re.sub(r'\^(\d+)', r'<super>\1</super>', text)
-    return text.replace('\n', '<br/>')
+    """A note as ReportLab paragraph markup."""
+    from reportlab.platypus import Paragraph
+    from reportlab.lib.styles import ParagraphStyle
+    markup = _format_note(note).replace('<br>', '<br/>')
+    for tag, rl_tag in (('sup', 'super'), ('strong', 'b'), ('em', 'i')):
+        markup = markup.replace(f'<{tag}>', f'<{rl_tag}>').replace(f'</{tag}>', f'</{rl_tag}>')
+    try:
+        Paragraph(markup, ParagraphStyle('check', fontName='Helvetica'))
+    except ValueError:  # e.g. overlapping tags: print the note as typed
+        return html.escape(note).replace('\n', '<br/>')
+    return markup
 
 
 def _notes_flowables(notes: Optional[list[str]]) -> list:
-    """A 'Notes' section that can flow across pages."""
+    """Note paragraphs that can flow across pages."""
     if not notes:
         return []
     from reportlab.lib import colors
@@ -599,8 +619,7 @@ def _notes_flowables(notes: Optional[list[str]]) -> list:
     from reportlab.lib.styles import ParagraphStyle
     style = ParagraphStyle('Note', fontName='Helvetica', fontSize=9, leading=12,
                            textColor=colors.HexColor('#475569'))
-    heading = ParagraphStyle('NoteHeading', parent=style, fontName='Helvetica-Bold')
-    out = [Spacer(1, 12), Paragraph('Notes', heading)]
+    out = [Spacer(1, 12)]
     for note in notes:
         out += [Spacer(1, 3), Paragraph(_notes_markup(note), style)]
     return out
@@ -1203,7 +1222,7 @@ def _build_card_html(offering: dict, church_name: str, accent: str = "#4f46e5") 
     if note:
         notes_row = (
             '<tr><td colspan="2" style="padding:10px 20px;border-top:1px solid #e2e8f0;font-size:11px;color:#475569;line-height:1.5">'
-            '<strong>Notes</strong><br>' + re.sub(r"\^(\d+)", r"<sup>\1</sup>", re.sub(r"(?m)^[ \t]*- ", "• ", html.escape(note))).replace("\n", "<br>") + '</td></tr>'
+            + _format_note(note) + '</td></tr>'
         )
 
     card_title = offering.get("title") or church_name

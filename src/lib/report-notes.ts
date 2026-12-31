@@ -24,15 +24,7 @@ export interface Note {
   text: string
 }
 
-export const NOTE_LABELS: Record<NoteKind, string> = {
-  ai: 'AI note',
-  additional: 'Note',
-}
-
 export const noteKey = (id: number, kind: NoteKind) => `${id}:${kind}`
-
-// Scanning writes this totals line into `notes`; the card already shows the totals
-const TOTALS_LINE = /^(General|Cash|Sunday School|Building Fund|Misc|Total): \$[\d.,]+( \| [A-Za-z ]+: \$[\d.,]+)*$/
 
 export function savedNote(o: NotedOffering, kind: NoteKind): string {
   if (kind === 'additional') return o.report_notes || ''
@@ -42,7 +34,7 @@ export function savedNote(o: NotedOffering, kind: NoteKind): string {
     const data = typeof o.scan_data === 'string' ? JSON.parse(o.scan_data) : o.scan_data
     scanNote = (data as { notes?: string } | null)?.notes?.trim() || ''
   } catch { /* unreadable scan data: fall through to `notes` */ }
-  const edited = (o.notes || '').split('\n').filter(l => !TOTALS_LINE.test(l.trim())).join('\n').trim()
+  const edited = o.notes?.trim() || ''
   return [...new Set([scanNote, edited])].filter(Boolean).join('\n')
 }
 
@@ -65,22 +57,43 @@ export function collectNotes(offerings: NotedOffering[], opts: NoteOptions): Not
 export const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-/** Escapes a note, then applies "- " bullets, ^1 superscripts and line breaks. */
-export const formatNoteHtml = (note: string) =>
-  escapeHtml(note)
+/** Escapes a note, then restores basic tags and applies "- " bullets, ^1 superscripts and line breaks. */
+export function formatNoteHtml(note: string): string {
+  let out = escapeHtml(note)
+    .replace(/&lt;br\s*\/?&gt;/gi, '\n')
     .replace(/^[ \t]*- /gm, '• ')
     .replace(/\^(\d+)/g, '<sup>$1</sup>')
-    .replace(/\n/g, '<br>')
+  // Only matched pairs become tags; anything else stays visible as typed
+  const pair = /&lt;(b|i|u|sup|sub|strong|em)&gt;([\s\S]*?)&lt;\/\1&gt;/gi
+  for (let prev = ''; prev !== out;) {
+    prev = out
+    out = out.replace(pair, '<$1>$2</$1>')
+  }
+  return out.replace(/\n/g, '<br>')
+}
 
-/** Prefixes a note with its label, keeping a list's first bullet on its own line. */
-export const labelNote = (label: string, text: string) =>
-  `${label}:${text.includes('\n') || text.startsWith('- ') ? '\n' : ' '}${text}`
+/**
+ * Lines to print: AI notes under a "Notes" heading, then additional notes exactly as typed.
+ * With formatDate, each note is prefixed by its offering date.
+ */
+export function noteLines(notes: Note[], formatDate?: (d: string | null) => string, periodNote = ''): string[] {
+  const line = ({ date, text }: Note) => {
+    if (!formatDate) return text
+    const separator = text.includes('\n') || text.startsWith('- ') ? '\n' : ' — '
+    return formatDate(date) + separator + text
+  }
+  const ai = notes.filter(n => n.kind === 'ai').map(line)
+  return [
+    ...(ai.length > 0 ? ['<b>Notes</b>', ...ai] : []),
+    ...(periodNote.trim() ? [periodNote.trim()] : []),
+    ...notes.filter(n => n.kind === 'additional').map(line),
+  ]
+}
 
 /** Email-safe notes block. Lines are plain text and are escaped here. */
 export function notesHtml(lines: string[]): string {
   if (lines.length === 0) return ''
   return '<div style="font-size:11px;color:#475569;line-height:1.5">' +
-    '<div style="font-weight:700;margin-bottom:4px">Notes</div>' +
     lines.map(l => '<div style="margin-bottom:4px">' + formatNoteHtml(l) + '</div>').join('') +
     '</div>'
 }

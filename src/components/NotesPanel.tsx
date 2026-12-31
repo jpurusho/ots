@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth-context'
 import { logActivity } from '@/lib/activity'
-import { noteKey, savedNote, type NotedOffering, type NoteKind, type NoteOptions } from '@/lib/report-notes'
+import { collectNotes, noteKey, savedNote, type NotedOffering, type NoteKind, type NoteOptions } from '@/lib/report-notes'
 
 interface Props {
   offerings: NotedOffering[]
@@ -20,6 +21,11 @@ export default function NotesPanel({ offerings, options, onChange, periodNote, o
   const { appUser } = useAuth()
   const [savingId, setSavingId] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [showDates, setShowDates] = useState(false)
+
+  // Collapsed notes are still sent, so the toggle says how many there are
+  const collapsible = offerings.length > 1
+  const notedCount = new Set(collectNotes(offerings, options).map(n => n.offeringId)).size
 
   const setEdit = (key: string, value: string) =>
     onChange({ ...options, edits: { ...options.edits, [key]: value } })
@@ -80,7 +86,7 @@ export default function NotesPanel({ offerings, options, onChange, periodNote, o
         {checkbox('Include additional notes', options.includeAdditional, v => onChange({ ...options, includeAdditional: v }))}
       </div>
       {(options.includeAi || options.includeAdditional) && (
-        <p className="text-xs text-muted">Start a line with "- " for a bullet. Type ^1 for a superscript.</p>
+        <p className="text-xs text-muted">{'Start a line with "- " for a bullet. Type ^1 for a superscript. <b>, <i> and <u> also work.'}</p>
       )}
       {(options.includeAi || options.includeAdditional) && (
         <div className="max-h-72 overflow-y-auto space-y-2 rounded-lg border border-border p-3">
@@ -94,7 +100,14 @@ export default function NotesPanel({ offerings, options, onChange, periodNote, o
           {options.includeAi && !offerings.some(o => savedNote(o, 'ai')) && (
             <p className="text-xs text-warning">No AI note is saved for {offerings.length === 1 ? 'this offering' : 'these offerings'}, so none will be included.</p>
           )}
-          {offerings.map(o => [
+          {collapsible && (
+            <button onClick={() => setShowDates(!showDates)} aria-expanded={showDates}
+              className="flex items-center gap-1 text-xs text-primary hover:underline cursor-pointer">
+              {showDates ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+              {showDates ? 'Hide' : 'Show'} notes by date ({notedCount} of {offerings.length} will be included)
+            </button>
+          )}
+          {(!collapsible || showDates) && offerings.map(o => [
             options.includeAdditional && field(o, 'additional'),
             options.includeAi && savedNote(o, 'ai') && field(o, 'ai'),
           ])}
