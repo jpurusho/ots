@@ -1022,7 +1022,7 @@ export function ReviewPage() {
                   <label className="text-xs text-muted">Additional note (can be included in emails and reports)</label>
                   <textarea value={(editValues.report_notes as string) || ''}
                     onChange={e => setEditValues(v => ({ ...v, report_notes: e.target.value }))}
-                    rows={3}
+                    rows={3} placeholder={'Start a line with "- " for a bullet. Type ^1 for a superscript.'}
                     className="w-full mt-1 px-3 py-1.5 text-sm rounded-lg border border-border bg-background resize-none" />
                 </div>
               ) : selected.report_notes ? (

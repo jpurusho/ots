@@ -80,6 +80,9 @@ export default function NotesPanel({ offerings, options, onChange, periodNote, o
         {checkbox('Include additional notes', options.includeAdditional, v => onChange({ ...options, includeAdditional: v }))}
       </div>
       {(options.includeAi || options.includeAdditional) && (
+        <p className="text-xs text-muted">Start a line with "- " for a bullet. Type ^1 for a superscript.</p>
+      )}
+      {(options.includeAi || options.includeAdditional) && (
         <div className="max-h-72 overflow-y-auto space-y-2 rounded-lg border border-border p-3">
           {options.includeAdditional && onPeriodNoteChange && (
             <div className="space-y-1">

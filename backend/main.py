@@ -12,6 +12,7 @@ Usage:
 import html
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -582,9 +583,11 @@ def _resolve_filename(template_key: str, period: str) -> str:
 
 
 def _notes_markup(note: str) -> str:
-    """Escape a plain-text note for a ReportLab paragraph, keeping line breaks."""
+    """Escape a note for a ReportLab paragraph, then apply "- " bullets and ^1 superscripts."""
     from xml.sax.saxutils import escape
-    return escape(note).replace('\n', '<br/>')
+    text = re.sub(r'(?m)^[ \t]*- ', '• ', escape(note))
+    text = re.sub(r'\^(\d+)', r'<super>\1</super>', text)
+    return text.replace('\n', '<br/>')
 
 
 def _notes_flowables(notes: Optional[list[str]]) -> list:
@@ -1200,7 +1203,7 @@ def _build_card_html(offering: dict, church_name: str, accent: str = "#4f46e5") 
     if note:
         notes_row = (
             '<tr><td colspan="2" style="padding:10px 20px;border-top:1px solid #e2e8f0;font-size:11px;color:#475569;line-height:1.5">'
-            '<strong>Notes</strong><br>' + html.escape(note).replace("\n", "<br>") + '</td></tr>'
+            '<strong>Notes</strong><br>' + re.sub(r"\^(\d+)", r"<sup>\1</sup>", re.sub(r"(?m)^[ \t]*- ", "• ", html.escape(note))).replace("\n", "<br>") + '</td></tr>'
         )
 
     card_title = offering.get("title") or church_name

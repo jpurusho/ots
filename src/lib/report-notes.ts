@@ -65,11 +65,22 @@ export function collectNotes(offerings: NotedOffering[], opts: NoteOptions): Not
 export const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+/** Escapes a note, then applies "- " bullets, ^1 superscripts and line breaks. */
+export const formatNoteHtml = (note: string) =>
+  escapeHtml(note)
+    .replace(/^[ \t]*- /gm, '• ')
+    .replace(/\^(\d+)/g, '<sup>$1</sup>')
+    .replace(/\n/g, '<br>')
+
+/** Prefixes a note with its label, keeping a list's first bullet on its own line. */
+export const labelNote = (label: string, text: string) =>
+  `${label}:${text.includes('\n') || text.startsWith('- ') ? '\n' : ' '}${text}`
+
 /** Email-safe notes block. Lines are plain text and are escaped here. */
 export function notesHtml(lines: string[]): string {
   if (lines.length === 0) return ''
   return '<div style="font-size:11px;color:#475569;line-height:1.5">' +
     '<div style="font-weight:700;margin-bottom:4px">Notes</div>' +
-    lines.map(l => '<div style="margin-bottom:4px">' + escapeHtml(l).replace(/\n/g, '<br>') + '</div>').join('') +
+    lines.map(l => '<div style="margin-bottom:4px">' + formatNoteHtml(l) + '</div>').join('') +
     '</div>'
 }
