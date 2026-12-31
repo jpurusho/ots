@@ -63,12 +63,10 @@ def get_claude_client() -> anthropic.Anthropic:
         return anthropic.AnthropicBedrock(
             aws_region=os.getenv("AWS_REGION", "us-east-1"),
         )
-    # Use custom httpx client to handle SSL issues (corporate proxies, macOS cert issues)
-    import httpx2 as httpx
-    http_client = httpx.Client(verify=False)
+    # Certificates are verified against the system trust store, which covers corporate proxy CAs
     if config["api_key"]:
-        return anthropic.Anthropic(api_key=config["api_key"], http_client=http_client)
-    return anthropic.Anthropic(http_client=http_client)
+        return anthropic.Anthropic(api_key=config["api_key"])
+    return anthropic.Anthropic()
 
 
 def get_model_id() -> str:
