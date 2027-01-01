@@ -46,3 +46,27 @@ export async function fetchAllRows<T>(
     if ((data as T[]).length < PAGE) return rows
   }
 }
+
+/**
+ * Counts offering dates rather than records, so two slips on one date count once.
+ * Pass `missing` (Sundays so far with no offering) only when `items` is the whole period.
+ */
+export function dateSummary(items: { offering_date: string | null }[], missing?: number): string {
+  const dates = new Map<string, Date>()
+  let undated = 0
+  for (const item of items) {
+    const d = parseOfferingDate(item.offering_date)
+    if (d) dates.set(d.toDateString(), d)
+    else undated++
+  }
+  const sundays = [...dates.values()].filter(d => d.getDay() === 0).length
+  const other = dates.size - sundays
+  const s = (n: number) => (n === 1 ? '' : 's')
+  const expected = sundays + (missing ?? 0)
+  return [
+    `${dates.size} offering date${s(dates.size)}`,
+    missing === undefined ? `${sundays} Sunday${s(sundays)}` : `${sundays} of ${expected} Sunday${s(expected)}`,
+    other ? `${other} other day${s(other)}` : '',
+    undated ? `${undated} undated` : '',
+  ].filter(Boolean).join(' · ')
+}

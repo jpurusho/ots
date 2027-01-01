@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { weekStart, weeklyTotals, yearsOf, yearTotal, fetchAllRows } from '../src/lib/periods.ts'
+import { weekStart, weeklyTotals, yearsOf, yearTotal, fetchAllRows, dateSummary } from '../src/lib/periods.ts'
 
 const items = [
   { offering_date: '12/27/2026', v: 10 },
@@ -32,4 +32,10 @@ test('reads past the 1000 row page', async () => {
   const all = Array.from({ length: 2300 }, (_, i) => i)
   const rows = await fetchAllRows<number>(async (from, to) => ({ data: all.slice(from, to + 1), error: null }))
   assert.equal(rows.length, 2300)
+})
+
+test('counts dates, not slips', () => {
+  const slips = ['2026-01-04', '01/25/2026', '2026-01-25', '12/25/2026'].map(offering_date => ({ offering_date }))
+  assert.equal(dateSummary(slips, 2), '3 offering dates · 2 of 4 Sundays · 1 other day')
+  assert.equal(dateSummary(slips.slice(0, 1)), '1 offering date · 1 Sunday')
 })
