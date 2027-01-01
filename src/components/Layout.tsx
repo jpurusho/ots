@@ -5,7 +5,7 @@ import { useUploadManager } from '@/lib/upload-manager'
 import { useEnv } from '@/lib/env-context'
 import { isElectron, getElectronAPI } from '@/lib/electron-compat'
 import {
-  LayoutDashboard, Upload, ClipboardCheck, FileText,
+  LayoutDashboard, ListChecks, Upload, ClipboardCheck, FileText,
   Settings, Users, Activity, LogOut, PenLine, Receipt,
   Loader2, Sparkles, ArrowDownCircle, Download, CheckCircle, X, Info,
 } from 'lucide-react'
@@ -15,6 +15,7 @@ const navItems = [
   { to: '/offerings', icon: Upload, label: 'Offerings' },
   { to: '/manual-entry', icon: PenLine, label: 'Manual Entry' },
   { to: '/review', icon: ClipboardCheck, label: 'Review' },
+  { to: '/scan-log', icon: ListChecks, label: 'Scan Log' },
   { to: '/reports', icon: FileText, label: 'Reports' },
   { to: '/checks', icon: Receipt, label: 'Checks' },
 ]

@@ -9,6 +9,7 @@ import { LoginPage } from '@/pages/Login'
 import { SetupPage } from '@/pages/Setup'
 import { DashboardPage } from '@/pages/Dashboard'
 import { OfferingsPage } from '@/pages/Offerings'
+import { ScanLogPage } from '@/pages/ScanLog'
 import { ReviewPage } from '@/pages/Review'
 import { ReportsPage } from '@/pages/Reports'
 import { ManualEntryPage } from '@/pages/ManualEntry'
@@ -78,6 +79,7 @@ function AuthGate() {
           <Route path="offerings" element={<OfferingsPage />} />
           <Route path="manual-entry" element={<ManualEntryPage />} />
           <Route path="review" element={<ReviewPage />} />
+          <Route path="scan-log" element={<ScanLogPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="checks" element={<ChecksPage />} />
           <Route path="about" element={<AboutPage />} />

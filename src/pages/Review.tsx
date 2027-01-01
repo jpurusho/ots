@@ -336,7 +336,8 @@ export function ReviewPage() {
   const [editMode, setEditMode] = useState(false)
   const [editValues, setEditValues] = useState<Partial<Offering>>({})
   const [showNotes, setShowNotes] = useState(false)
-  const [viewMode, setViewMode] = useState<'pending' | 'approved'>(offeringIdParam ? 'approved' : 'pending')
+  const [viewMode, setViewMode] = useState<'pending' | 'approved'>(
+    offeringIdParam && searchParams.get('view') !== 'pending' ? 'approved' : 'pending')
   const [filterMonth, setFilterMonth] = useState<number | null>(null) // null = all
   const [filterYear, setFilterYear] = useState(new Date().getFullYear())
   const [filterText, setFilterText] = useState('')
@@ -434,6 +435,20 @@ export function ReviewPage() {
       setSelectedId(offerings[0].id)
     }
   }, [offerings, matchedOffering])
+
+  // A linked offering may be from another year: show that year and keep it selected.
+  // Declared after the auto-select effects so that it has the last word.
+  const linkApplied = useRef(false)
+  useEffect(() => {
+    if (linkApplied.current || !offeringIdParam || !rawOfferings) return
+    const linked = rawOfferings.find(o => o.id === parseInt(offeringIdParam))
+    if (!linked) return
+    linkApplied.current = true
+    const d = parseDate(linked.offering_date)
+    if (d) setFilterYear(d.getFullYear())
+    setSelectedId(linked.id)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawOfferings])
 
   // Image zoom state
   const [zoom, setZoom] = useState(1)
