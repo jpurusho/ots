@@ -714,7 +714,8 @@ export function ReportsPage() {
   const accentColors = useAccentColors()
 
   const { data: allApproved, isLoading } = useQuery({
-    queryKey: ['offerings', 'approved'],
+    // Its own key: these rows lack image_path and status, which Review needs from its cache
+    queryKey: ['offerings', 'approved', 'report'],
     queryFn: () => fetchAllRows<ApprovedOffering>((from, to) => supabase
       .from('offerings')
       .select('id, filename, title, offering_date, general, cash, sunday_school, building_fund, misc, notes, report_notes, scan_data, approved_by_email, locked_at')
