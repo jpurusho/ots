@@ -9,6 +9,7 @@ import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
 import { parseOfferingDate as parseDate, dateTime, localIsoDate } from '@/lib/dates'
 import { escapeHtml } from '@/lib/report-notes'
+import { fetchAllRows } from '@/lib/periods'
 
 interface Check {
   id: number
@@ -66,7 +67,11 @@ export function ChecksPage() {
       queryClient.invalidateQueries({ queryKey: ['offering-checks'] })
     },
   })
-  const [statementsYear, setStatementsYear] = useState(new Date().getFullYear())
+  // Early in the year, year-end statements are for the year just finished
+  const [statementsYear, setStatementsYear] = useState(() => {
+    const now = new Date()
+    return now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear()
+  })
   const [selectedContributor, setSelectedContributor] = useState<string | null>(null)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -75,12 +80,13 @@ export function ChecksPage() {
   const { data: everyCheck, isLoading } = useQuery({
     queryKey: ['offering-checks'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await fetchAllRows<any>((from, to) => supabase
         .from('offering_checks')
         .select('*, offerings!inner(offering_date, status)')
         .order('created_at', { ascending: false })
-      if (error) throw error
-      return (data || []).map((c: any) => ({
+        .order('id')
+        .range(from, to))
+      return data.map(c => ({
         ...c,
         offering_date: c.offerings?.offering_date || null,
         offering_status: c.offerings?.status || null,
@@ -150,6 +156,7 @@ export function ChecksPage() {
   // Year-end
   const years = [...new Set([
     new Date().getFullYear(),
+    statementsYear,
     ...(checks || []).flatMap(c => parseDate(c.offering_date)?.getFullYear() ?? []),
   ])].sort((a, b) => a - b)
   const yearChecks = (checks || []).filter(c => parseDate(c.offering_date)?.getFullYear() === statementsYear)

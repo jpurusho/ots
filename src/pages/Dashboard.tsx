@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { parseOfferingDate } from '@/lib/dates'
+import { fetchAllRows } from '@/lib/periods'
 import { useAuth } from '@/lib/auth-context'
 import { Loader2, Upload, ClipboardCheck, DollarSign, Calendar } from 'lucide-react'
 
@@ -25,13 +26,15 @@ export function DashboardPage() {
   const { data: monthOfferings } = useQuery({
     queryKey: ['offerings', 'month'],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('offerings')
-        .select('offering_date, general, cash, sunday_school, building_fund, misc')
-        .eq('status', 'approved')
-      if (error) throw error
+      const data = await fetchAllRows<{ offering_date: string | null; general: number; cash: number; sunday_school: number; building_fund: number; misc: number }>(
+        (from, to) => supabase
+          .from('offerings')
+          .select('offering_date, general, cash, sunday_school, building_fund, misc')
+          .eq('status', 'approved')
+          .order('id')
+          .range(from, to))
       const now = new Date()
-      return (data || []).filter(o => {
+      return data.filter(o => {
         const d = parseOfferingDate(o.offering_date)
         return d && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
       })

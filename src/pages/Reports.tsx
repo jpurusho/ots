@@ -12,6 +12,7 @@ import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
 import type { EmailGroup } from './Settings'
 import NotesPanel from '@/components/NotesPanel'
+import { fetchAllRows, weeklyTotals, yearsOf, yearTotal } from '@/lib/periods'
 import { useReportAnnotations } from '@/lib/report-annotations'
 import { expandGroups, formatNoteHtml, noteLines, notesHtml, DEFAULT_NOTE_OPTIONS, type NoteOptions } from '@/lib/report-notes'
 
@@ -267,6 +268,12 @@ function buildEmailSummaryCard(
   for (const cat of catList) {
     if (totals[cat.key] > 0) rows += row(cat.label, totals[cat.key])
   }
+  const years = yearsOf(offerings)
+  if (years.length > 1) {
+    for (const y of years) {
+      rows += row(`${y} total`, yearTotal(offerings, y, o => catList.reduce((sum, c) => sum + (o[c.key] || 0), 0)))
+    }
+  }
 
   return (
     '<div style="max-width:400px;margin:0 auto;font-family:system-ui,-apple-system,sans-serif">' +
@@ -297,7 +304,9 @@ function buildEmailSummaryCard(
 
 function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
   const now = useMemo(() => new Date(), [])
-  const curYear = now.getFullYear()
+  const thisYear = now.getFullYear()
+  const dataYears = useMemo(() => [...new Set([thisYear, ...yearsOf(allApproved)])].sort((a, b) => b - a), [allApproved, thisYear])
+  const [curYear, setCurYear] = useState(thisYear)
   const [wowMonth, setWowMonth] = useState(now.getMonth())
   const [wowYear, setWowYear] = useState(now.getFullYear())
 
@@ -330,20 +339,14 @@ function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
   const maxMonthly = useMemo(() => Math.max(...last12.map(x => x.total), 1), [last12])
 
   const wowData = useMemo(() => {
-    const curr = (byYearMonth.get(`${wowYear}-${wowMonth}`) || [])
-      .sort((a, b) => (parseOfferingDate(a.offering_date)?.getTime() || 0) - (parseOfferingDate(b.offering_date)?.getTime() || 0))
-    let pm = wowMonth - 1, py = wowYear
-    if (pm < 0) { pm = 11; py-- }
-    const prior = (byYearMonth.get(`${py}-${pm}`) || [])
-      .sort((a, b) => (parseOfferingDate(a.offering_date)?.getTime() || 0) - (parseOfferingDate(b.offering_date)?.getTime() || 0))
-    const prevLastWeek = prior.length > 0 ? rowTotal(prior[prior.length - 1]) : null
-    return curr.map((o, i) => {
-      const total = rowTotal(o)
-      const prev = i === 0 ? prevLastWeek : rowTotal(curr[i - 1])
-      const pct = prev && prev > 0 ? ((total - prev) / prev * 100) : null
-      return { o, total, pct }
+    const all = weeklyTotals(allApproved, rowTotal)
+    return all.flatMap((w, i) => {
+      const start = parseOfferingDate(w.week)!
+      if (start.getFullYear() !== wowYear || start.getMonth() !== wowMonth) return []
+      const prev = i > 0 ? all[i - 1].total : null
+      return [{ ...w, pct: prev && prev > 0 ? ((w.total - prev) / prev * 100) : null }]
     })
-  }, [byYearMonth, wowMonth, wowYear])
+  }, [allApproved, wowMonth, wowYear])
 
   const maxWow = useMemo(() => Math.max(...wowData.map(x => x.total), 1), [wowData])
 
@@ -355,25 +358,16 @@ function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
 
   const maxYoy = useMemo(() => Math.max(...yoyData.flatMap(x => [x.cur, x.prev]), 1), [yoyData])
 
-  const allTotals = useMemo(() => allApproved.map(o => rowTotal(o)).filter(t => t > 0), [allApproved])
-  const bestWeekTotal = allTotals.length > 0 ? Math.max(...allTotals) : 0
-  const avgWeekTotal = allTotals.length > 0 ? allTotals.reduce((a, b) => a + b, 0) / allTotals.length : 0
-  const bestWeekOffering = useMemo(
-    () => allApproved.find(o => rowTotal(o) === bestWeekTotal),
-    [allApproved, bestWeekTotal]
-  )
+  const weeks = useMemo(() => weeklyTotals(allApproved, rowTotal).filter(w => w.total > 0), [allApproved])
+  const bestWeek = weeks.reduce<{ week: string; total: number } | null>((best, w) => !best || w.total > best.total ? w : best, null)
+  const avgWeekTotal = weeks.length > 0 ? weeks.reduce((sum, w) => sum + w.total, 0) / weeks.length : 0
 
-  const curYearTotal = useMemo(() =>
-    allApproved.filter(o => parseOfferingDate(o.offering_date)?.getFullYear() === curYear)
-      .reduce((sum, o) => sum + rowTotal(o), 0),
-    [allApproved, curYear]
-  )
-  const prevYearTotal = useMemo(() =>
-    allApproved.filter(o => parseOfferingDate(o.offering_date)?.getFullYear() === curYear - 1)
-      .reduce((sum, o) => sum + rowTotal(o), 0),
-    [allApproved, curYear]
-  )
-  const yoyPct = prevYearTotal > 0 ? ((curYearTotal - prevYearTotal) / prevYearTotal * 100) : null
+  // The current year is compared with the same dates last year; earlier years are compared in full
+  const through = curYear === thisYear ? now : undefined
+  const curYearTotal = yearTotal(allApproved, curYear, rowTotal, through)
+  const prevSamePeriod = yearTotal(allApproved, curYear - 1, rowTotal, through)
+  const prevYearTotal = yearTotal(allApproved, curYear - 1, rowTotal)
+  const yoyPct = prevSamePeriod > 0 ? ((curYearTotal - prevSamePeriod) / prevSamePeriod * 100) : null
 
   if (allApproved.length === 0) {
     return (
@@ -391,27 +385,27 @@ function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="rounded-lg border border-border bg-card p-4">
           <p className="text-[10px] text-muted uppercase tracking-wider">Best Week</p>
-          <p className="text-xl font-bold text-primary">${bestWeekTotal.toFixed(2)}</p>
-          {bestWeekOffering && <p className="text-[10px] text-muted mt-0.5">{formatDate(bestWeekOffering.offering_date)}</p>}
+          <p className="text-xl font-bold text-primary">${(bestWeek?.total || 0).toFixed(2)}</p>
+          {bestWeek && <p className="text-[10px] text-muted mt-0.5">Week of {formatDate(bestWeek.week)}</p>}
         </div>
         <div className="rounded-lg border border-border bg-card p-4">
           <p className="text-[10px] text-muted uppercase tracking-wider">Weekly Average</p>
           <p className="text-xl font-bold">${avgWeekTotal.toFixed(2)}</p>
-          <p className="text-[10px] text-muted mt-0.5">{allTotals.length} weeks total</p>
+          <p className="text-[10px] text-muted mt-0.5">{weeks.length} weeks total</p>
         </div>
         <div className="rounded-lg border border-border bg-card p-4">
           <p className="text-[10px] text-muted uppercase tracking-wider">{curYear} Total</p>
           <p className="text-xl font-bold">${curYearTotal.toFixed(2)}</p>
           {yoyPct !== null && (
             <p className={`text-[10px] mt-0.5 font-medium ${yoyPct >= 0 ? 'text-success' : 'text-destructive'}`}>
-              {yoyPct >= 0 ? '+' : ''}{yoyPct.toFixed(1)}% vs {curYear - 1}
+              {yoyPct >= 0 ? '+' : ''}{yoyPct.toFixed(1)}% vs {through ? `same dates in ${curYear - 1}` : curYear - 1}
             </p>
           )}
         </div>
         <div className="rounded-lg border border-border bg-card p-4">
           <p className="text-[10px] text-muted uppercase tracking-wider">{curYear - 1} Total</p>
           <p className="text-xl font-bold">${prevYearTotal.toFixed(2)}</p>
-          <p className="text-[10px] text-muted mt-0.5">Prior full year</p>
+          <p className="text-[10px] text-muted mt-0.5">Full year</p>
         </div>
       </div>
 
@@ -466,9 +460,9 @@ function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
           <p className="text-sm text-muted text-center py-4">No offerings recorded for {MONTHS[wowMonth]} {wowYear}</p>
         ) : (
           <div className="space-y-1.5">
-            {wowData.map(({ o, total, pct }) => (
-              <div key={o.id} className="flex items-center gap-2">
-                <div className="w-20 text-right text-[10px] text-muted flex-shrink-0">{formatDate(o.offering_date)}</div>
+            {wowData.map(({ week, total, pct }) => (
+              <div key={week} className="flex items-center gap-2">
+                <div className="w-20 text-right text-[10px] text-muted flex-shrink-0">{formatDate(week)}</div>
                 <div className="flex-1 h-5 bg-border/40 rounded overflow-hidden">
                   <div className="h-full rounded bg-primary/70 transition-all" style={{ width: (total / maxWow * 100) + '%' }} />
                 </div>
@@ -483,9 +477,15 @@ function TrendsTab({ allApproved }: { allApproved: ApprovedOffering[] }) {
       </div>
 
       {/* Year-over-year */}
-      {(curYearTotal > 0 || prevYearTotal > 0) && (
+      {weeks.length > 0 && (
         <div className="rounded-xl border border-border bg-card p-5">
-          <h3 className="text-sm font-semibold mb-4">Year-over-Year — {curYear} vs {curYear - 1}</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">Year-over-Year — {curYear} vs {curYear - 1}</h3>
+            <select value={curYear} onChange={e => setCurYear(Number(e.target.value))}
+              className="px-2 py-1 text-xs rounded border border-border bg-background">
+              {dataYears.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
           <div className="space-y-2">
             {yoyData.filter(({ cur, prev }) => cur > 0 || prev > 0).map(({ month, cur, prev }) => {
               const pct = prev > 0 ? ((cur - prev) / prev * 100) : null
@@ -537,9 +537,12 @@ function MonthCalendar({ year, month, offerings, missingSundays, onSelectDate }:
 
   // Map offering dates to their data
   const offeringByDate = new Map<string, ApprovedOffering>()
+  const amountByDate = new Map<string, number>()
   for (const o of offerings) {
     const d = parseOfferingDate(o.offering_date)
-    if (d) offeringByDate.set(d.toDateString(), o)
+    if (!d) continue
+    offeringByDate.set(d.toDateString(), o)
+    amountByDate.set(d.toDateString(), (amountByDate.get(d.toDateString()) || 0) + rowTotal(o))
   }
 
   const missingSet = new Set(missingSundays.map(s => parseOfferingDate(s)?.toDateString()).filter(Boolean))
@@ -571,8 +574,8 @@ function MonthCalendar({ year, month, offerings, missingSundays, onSelectDate }:
         {Array.from({ length: startPad }).map((_, i) => (
           <div key={`pad-${i}`} className="py-2" />
         ))}
-        {days.map(({ day, isSunday, offering, isMissing, isToday, isFuture }) => {
-          const t = offering ? rowTotal(offering) : 0
+        {days.map(({ day, date, isSunday, offering, isMissing, isToday, isFuture }) => {
+          const t = amountByDate.get(date.toDateString()) || 0
           return (
             <div
               key={day}
@@ -712,14 +715,12 @@ export function ReportsPage() {
 
   const { data: allApproved, isLoading } = useQuery({
     queryKey: ['offerings', 'approved'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('offerings')
-        .select('id, filename, title, offering_date, general, cash, sunday_school, building_fund, misc, notes, report_notes, scan_data, approved_by_email, locked_at')
-        .eq('status', 'approved')
-      if (error) throw error
-      return data as ApprovedOffering[]
-    },
+    queryFn: () => fetchAllRows<ApprovedOffering>((from, to) => supabase
+      .from('offerings')
+      .select('id, filename, title, offering_date, general, cash, sunday_school, building_fund, misc, notes, report_notes, scan_data, approved_by_email, locked_at')
+      .eq('status', 'approved')
+      .order('id')
+      .range(from, to)),
   })
 
   const offerings = useMemo(() => {
@@ -731,7 +732,7 @@ export function ReportsPage() {
       } else if (viewMode === 'yearly') {
         return d.getFullYear() === year
       } else {
-        const from = dateFrom ? new Date(dateFrom) : null
+        const from = parseOfferingDate(dateFrom)
         const to = dateTo ? new Date(dateTo + 'T23:59:59') : null
         if (from && d < from) return false
         if (to && d > to) return false
@@ -882,7 +883,8 @@ export function ReportsPage() {
   const catList = ALL_CATS.filter(c => selectedCats.has(c.key))
 
   // Determine which offerings to export (respect selection if any)
-  const hasSelection = selectedOfferings.size > 0 && selectedOfferings.size < offerings.length
+  const selectedCount = offerings.filter(o => selectedOfferings.has(o.id)).length
+  const hasSelection = selectedCount > 0 && selectedCount < offerings.length
   const exportOfferings = hasSelection
     ? offerings.filter(o => selectedOfferings.has(o.id))
     : offerings
@@ -895,13 +897,18 @@ export function ReportsPage() {
   const filteredGrandTotalSum = catList.reduce((sum, c) => sum + (filteredGrandTotal[c.key] || 0), 0)
 
   // Reset drive status when period changes
-  useEffect(() => { setDriveStatus(null) }, [viewMode, month, year, dateFrom, dateTo])
+  useEffect(() => {
+    setDriveStatus(null)
+    setSummaryCardDriveStatus(null)
+    setSelectedOfferings(new Set())
+    setEmailTarget(null)
+  }, [viewMode, month, year, dateFrom, dateTo])
 
   const periodLabel = viewMode === 'monthly'
     ? `${MONTHS[month]} ${year}`
     : viewMode === 'yearly'
     ? `${year}`
-    : `${dateFrom || 'Start'} to ${dateTo || 'End'}`
+    : `${dateFrom ? formatDate(dateFrom) : 'Start'} to ${dateTo ? formatDate(dateTo) : 'Today'}`
 
   // Export label changes when specific cards are selected
   const exportLabel = hasSelection
@@ -932,25 +939,43 @@ export function ReportsPage() {
   }))
   const missingReason = (value: string) => value.trim() || 'No offering recorded'
   const summaryNotes = () => [
-    ...periodNotes(offerings),
+    ...periodNotes(exportOfferings),
     ...(noteOptions.includeMissing && missingFields.length > 0
       ? ['<b>Missing Sundays</b>', ...missingFields.map(m => `${m.label} — ${missingReason(m.value)}`)]
       : []),
   ]
 
+  const exportYears = yearsOf(exportOfferings)
+  const subtotalYears = exportYears.length > 1 ? exportYears : []
+  const yearSum = (y: number, key?: Category) =>
+    yearTotal(exportOfferings, y, o => key ? (o[key] || 0) : filteredRowTotal(o))
+  const summaryRows = (): [string, string][] => [
+    ...catList.filter(c => filteredGrandTotal[c.key] > 0)
+      .map((c): [string, string] => [c.label, '$' + filteredGrandTotal[c.key].toFixed(2)]),
+    ...subtotalYears.map((y): [string, string] => [`${y} total`, '$' + yearSum(y).toFixed(2)]),
+  ]
+
   // Report table rows. Missing Sundays are left out when only selected offerings are exported.
-  type ReportRow = { o: ApprovedOffering; missing?: undefined } | { o?: undefined; missing: { date: string; reason: string } }
+  type ReportRow =
+    | { o: ApprovedOffering; missing?: undefined; year?: undefined }
+    | { o?: undefined; missing: { date: string; reason: string }; year?: undefined }
+    | { o?: undefined; missing?: undefined; year: number }
   const reportRows = (): ReportRow[] => {
     const rows: ReportRow[] = exportOfferings.map(o => ({ o }))
-    if (!noteOptions.includeMissing || hasSelection || missingFields.length === 0) return rows
-    rows.push(...missingFields.map(m => ({ missing: { date: m.label, reason: missingReason(m.value) } })))
-    const time = (r: ReportRow) => parseOfferingDate(r.o ? r.o.offering_date : r.missing.date)?.getTime() || 0
-    return rows.sort((a, b) => time(a) - time(b))
+    if (noteOptions.includeMissing && !hasSelection && missingFields.length > 0) {
+      rows.push(...missingFields.map(m => ({ missing: { date: m.label, reason: missingReason(m.value) } })))
+      const time = (r: ReportRow) => parseOfferingDate(r.o ? r.o.offering_date : r.missing?.date ?? null)?.getTime() || 0
+      rows.sort((a, b) => time(a) - time(b))
+    }
+    return [...rows, ...subtotalYears.map(year => ({ year }))]
   }
 
   const pdfTable = (footnoteNums: Map<number, number[]>) => {
     const span_rows: number[] = []
     const rows = reportRows().map((r, i) => {
+      if (r.year !== undefined) {
+        return [`${r.year} total`, ...catList.map(c => '$' + yearSum(r.year, c.key).toFixed(2)), '$' + yearSum(r.year).toFixed(2)]
+      }
       if (!r.o) {
         span_rows.push(i)
         return [r.missing.date, r.missing.reason, ...catList.map(() => '')]
@@ -1276,7 +1301,7 @@ export function ReportsPage() {
           cards: [{
             title,
             date: periodLabel,
-            rows: catList.filter(c => filteredGrandTotal[c.key] > 0).map(c => [c.label, '$' + filteredGrandTotal[c.key].toFixed(2)]),
+            rows: summaryRows(),
             total: '$' + filteredGrandTotalSum.toFixed(2),
           }],
           notes: summaryNotes(),
@@ -1309,7 +1334,7 @@ export function ReportsPage() {
           cards: [{
             title,
             date: periodLabel,
-            rows: catList.filter(c => filteredGrandTotal[c.key] > 0).map(c => [c.label, '$' + filteredGrandTotal[c.key].toFixed(2)]),
+            rows: summaryRows(),
             total: '$' + filteredGrandTotalSum.toFixed(2),
           }],
           notes: summaryNotes(),
@@ -1352,6 +1377,11 @@ export function ReportsPage() {
 
     const rows = reportRows().map((r, i) => {
       const bg = i % 2 === 0 ? '#ffffff' : '#f8fafc'
+      if (r.year !== undefined) {
+        return '<tr style="background:#eef2ff;font-weight:bold"><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;white-space:nowrap;text-align:left">' + r.year + ' total</td>' +
+          catList.map(c => '<td style="' + tdStyle + '">$' + yearSum(r.year, c.key).toFixed(2) + '</td>').join('') +
+          '<td style="' + tdStyle + '">$' + yearSum(r.year).toFixed(2) + '</td></tr>'
+      }
       if (!r.o) {
         return '<tr style="background:' + bg + '"><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;white-space:nowrap;text-align:left">' + r.missing.date + '</td>' +
           '<td colspan="' + (catList.length + 1) + '" style="padding:7px 10px;border-bottom:1px solid #e5e7eb;color:#b45309;text-align:left">' + formatNoteHtml(r.missing.reason) + '</td></tr>'
@@ -1399,16 +1429,20 @@ export function ReportsPage() {
 
   const exportCsv = () => {
     const hdrs = 'Date,' + catList.map(c => c.label).join(',') + ',Total\n'
-    const rows = reportRows().map(r => r.o
-      ? `${r.o.offering_date || ''},${catList.map(c => (r.o as any)[c.key]).join(',')},${filteredRowTotal(r.o)}`
-      : `${r.missing.date},"${r.missing.reason.replace(/"/g, '""')}"`
-    ).join('\n')
+    const rows = reportRows().map(r => {
+      if (r.year !== undefined) {
+        return `${r.year} total,${catList.map(c => yearSum(r.year, c.key)).join(',')},${yearSum(r.year)}`
+      }
+      return r.o
+        ? `${r.o.offering_date || ''},${catList.map(c => (r.o as any)[c.key]).join(',')},${filteredRowTotal(r.o)}`
+        : `${r.missing.date},"${r.missing.reason.replace(/"/g, '""')}"`
+    }).join('\n')
     const totalsRow = `Total,${catList.map(c => filteredGrandTotal[c.key] || 0).join(',')},${filteredGrandTotalSum}`
     const blob = new Blob([hdrs + rows + '\n' + totalsRow], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `offerings_${exportLabel.replace(/\s+/g, '_').toLowerCase()}.csv`
+    a.download = `offerings_${exportLabel.replace(/\W+/g, '_').toLowerCase()}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -1549,9 +1583,20 @@ export function ReportsPage() {
             ))}
           </div>
 
+          {yearsOf(offerings).length > 1 && (
+            <div className="rounded-lg border border-border/50 bg-card/50 px-4 py-2.5 flex items-center gap-4 flex-wrap text-xs">
+              <span className="text-muted">By year:</span>
+              {yearsOf(offerings).map(y => (
+                <span key={y}>{y}: <strong>${yearTotal(offerings, y, rowTotal).toFixed(2)}</strong></span>
+              ))}
+            </div>
+          )}
+
           {/* Year-to-date summary */}
           {(() => {
-            const currentYear = viewMode === 'monthly' ? year : new Date().getFullYear()
+            // A range has its own totals above
+            if (viewMode === 'range') return null
+            const currentYear = year
             const ytdOfferings = (allApproved || []).filter(o => {
               const d = parseOfferingDate(o.offering_date)
               return d && d.getFullYear() === currentYear
@@ -1565,7 +1610,7 @@ export function ReportsPage() {
 
             return ytdTotal > 0 ? (
               <div className="rounded-lg border border-border/50 bg-card/50 px-4 py-2.5 flex items-center justify-between">
-                <span className="text-xs text-muted">Year-to-Date ({currentYear}): {ytdOfferings.length} offerings</span>
+                <span className="text-xs text-muted">{currentYear === new Date().getFullYear() ? 'Year-to-Date' : 'Full year'} ({currentYear}): {ytdOfferings.length} offerings</span>
                 <div className="flex items-center gap-4 text-xs">
                   <span>General: <strong>${ytd.general.toFixed(0)}</strong></span>
                   <span>Cash: <strong>${ytd.cash.toFixed(0)}</strong></span>
@@ -1754,7 +1799,7 @@ export function ReportsPage() {
                     const footerTemplate = emailFooterText || 'Generated by OTS'
                     const footer = resolveEmailTemplate(footerTemplate, emailTarget.type, o?.offering_date)
                     if (emailTarget.type === 'report') sendEmail(buildEmailReportHtml(footer))
-                    else if (emailTarget.type === 'summary') sendEmail(buildEmailSummaryCard(title, periodLabel, offerings, catList, accentColors.card, footer, summaryNotes()))
+                    else if (emailTarget.type === 'summary') sendEmail(buildEmailSummaryCard(title, periodLabel, exportOfferings, catList, accentColors.card, footer, summaryNotes()))
                     else if (emailTarget.type === 'cards-multi') {
                       const selected = offerings.filter(o => selectedOfferings.has(o.id))
                       const cardsHtml = selected.map(o => {

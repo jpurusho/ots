@@ -295,6 +295,31 @@ def verify_and_compute_totals(item: dict) -> dict:
     return item
 
 
+def check_date(value: str, confidence: str, today) -> tuple:
+    """
+    Catch wrong years, which are common around New Year. A date more than a week ahead is moved
+    back a year; that, or a date over 300 days old, is flagged "check-year" for the reviewer.
+    """
+    from datetime import datetime, timedelta
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d"):
+        try:
+            date = datetime.strptime(value.strip(), fmt).date()
+            break
+        except ValueError:
+            pass
+    else:
+        return value, confidence
+    if date > today + timedelta(days=7):
+        try:
+            date = date.replace(year=date.year - 1)
+        except ValueError:  # 29 February
+            date = date.replace(year=date.year - 1, day=28)
+        return date.strftime(fmt), "check-year"
+    if today - date > timedelta(days=300):
+        return value, "check-year"
+    return value, confidence
+
+
 # ── Scan Function ────────────────────────────────────────────────────────────
 
 def scan_image(image_bytes: bytes, media_type: str, filename: str,
@@ -316,6 +341,7 @@ def scan_image(image_bytes: bytes, media_type: str, filename: str,
     if client is None:
         client = anthropic.Anthropic()
 
+    from datetime import datetime
     data = base64.standard_b64encode(image_bytes).decode()
 
     resp = client.messages.create(
@@ -327,7 +353,10 @@ def scan_image(image_bytes: bytes, media_type: str, filename: str,
             "role": "user",
             "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}},
-                {"type": "text", "text": "Return the JSON array for ALL offerings/slips in this image:"},
+                {"type": "text", "text": (
+                    f"Today is {datetime.now():%A, %m/%d/%Y}. If a slip shows no year, use the most recent "
+                    "year that does not put the date in the future. Keep a year that is written on the slip.\n"
+                    "Return the JSON array for ALL offerings/slips in this image:")},
             ],
         }],
     )
@@ -367,5 +396,8 @@ def scan_image(image_bytes: bytes, media_type: str, filename: str,
         if not item.get("date") or item.get("date_confidence") == "none":
             items[i]["date"] = current_date
             items[i]["date_confidence"] = "auto-filled"
+        else:
+            items[i]["date"], items[i]["date_confidence"] = check_date(
+                item["date"], item.get("date_confidence"), datetime.now().date())
 
     return items

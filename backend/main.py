@@ -453,11 +453,17 @@ async def import_from_drive(req: DriveImportRequest):
         return {"success": True, "message": "No image files found in folder", "imported": 0}
 
     # Get existing filenames and hashes to detect duplicates
-    existing = supabase.table("offerings").select("filename, file_hash").execute()
-    existing_names = {r["filename"] for r in (existing.data or [])}
+    existing_rows = []
+    while True:  # at most 1000 rows come back per request
+        page = supabase.table("offerings").select("filename, file_hash").order("id") \
+            .range(len(existing_rows), len(existing_rows) + 999).execute().data or []
+        existing_rows += page
+        if len(page) < 1000:
+            break
+    existing_names = {r["filename"] for r in existing_rows}
     # Also track base names (without extension) for HEIC/JPEG duplicate detection
-    existing_bases = {r["filename"].rsplit(".", 1)[0].upper() for r in (existing.data or []) if r.get("filename")}
-    existing_hashes = {r["file_hash"] for r in (existing.data or []) if r.get("file_hash")}
+    existing_bases = {r["filename"].rsplit(".", 1)[0].upper() for r in existing_rows if r.get("filename")}
+    existing_hashes = {r["file_hash"] for r in existing_rows if r.get("file_hash")}
 
     imported = 0
     skipped = 0
@@ -573,6 +579,18 @@ DEFAULT_FILENAME_TEMPLATES = {
 }
 
 
+def _period_year_month(period: str, today) -> tuple:
+    """Year and month name for a period such as 'April 2026', '2026' or 'Week of 12/27/2026'."""
+    import calendar
+    years = re.findall(r"(?<!\d)20\d\d(?!\d)", period)
+    named = next((m for m in calendar.month_name[1:] if m in period), None)
+    dated = re.findall(r"(?<!\d)(\d{1,2})/\d{1,2}/20\d\d", period)
+    month = named or (calendar.month_name[int(dated[-1])] if dated else None)
+    if years and not month:
+        month = ""
+    return (years[-1] if years else str(today.year)), (month if month is not None else today.strftime("%B"))
+
+
 def _resolve_filename(template_key: str, period: str) -> str:
     """Resolve a filename template from app_settings, substituting context variables.
     Only {church}, {period}, {date}, {year}, {month} are substituted.
@@ -588,12 +606,13 @@ def _resolve_filename(template_key: str, period: str) -> str:
     period_slug = re.sub(r'[^\w]', '_', period.strip())
     period_slug = re.sub(r'_+', '_', period_slug).strip('_')
 
+    year, month = _period_year_month(period, today)
     context = {
         'church': church,
         'period': period_slug,
         'date': today.strftime('%Y-%m-%d'),
-        'year': str(today.year),
-        'month': today.strftime('%B'),
+        'year': year,
+        'month': month,
     }
 
     # Safe substitution: replace known vars, strip braces from unknown ones
@@ -1348,6 +1367,9 @@ def _check_auto_approve(offering: dict) -> bool:
         return False
 
     if require_date and not offering.get("offering_date"):
+        return False
+
+    if offering.get("date_conf") == "check-year" or (require_date and offering.get("date_conf") == "auto-filled"):
         return False
 
     scan_data = offering.get("scan_data")

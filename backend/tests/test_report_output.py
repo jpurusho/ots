@@ -3,14 +3,19 @@ import ast
 import html
 import re
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-WANTED = {'_format_note', '_notes_markup', '_notes_flowables', '_generate_pdf', '_generate_cards_pdf', '_build_card_html', '_parse_date', '_iso_date', '_parse_check_note'}
+WANTED = {'_format_note', '_notes_markup', '_notes_flowables', '_generate_pdf', '_generate_cards_pdf', '_build_card_html', '_parse_date', '_iso_date', '_parse_check_note', '_period_year_month'}
 tree = ast.parse((Path(__file__).parents[1] / 'main.py').read_text())
 app = {'Optional': Optional, 'datetime': datetime, 'html': html, 're': re}
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n, 'name', '') in WANTED], type_ignores=[]), 'main.py', 'exec'), app)
+
+
+scanner_tree = ast.parse((Path(__file__).parents[1] / 'scanner.py').read_text())
+scanner = {}
+exec(compile(ast.Module(body=[n for n in scanner_tree.body if getattr(n, 'name', '') == 'check_date'], type_ignores=[]), 'scanner.py', 'exec'), scanner)
 
 
 class ReportOutputTest(unittest.TestCase):
@@ -41,6 +46,21 @@ class ReportOutputTest(unittest.TestCase):
         parse = app['_parse_check_note']
         self.assertEqual(parse('Check #12 from Dr. A. Smith - Tithe'), ('12', 'Dr. A. Smith', 'Tithe'))
         self.assertEqual(parse('Check #7 from Mary-Jane Roy. Amount is faint'), ('7', 'Mary-Jane Roy', ''))
+
+    def test_scanned_year_is_checked(self):
+        check = scanner['check_date']
+        today = date(2027, 1, 3)
+        self.assertEqual(check('12/27/2026', 'high', today), ('12/27/2026', 'high'))
+        self.assertEqual(check('01/03/2027', 'high', today), ('01/03/2027', 'high'))
+        self.assertEqual(check('12/27/2027', 'high', today), ('12/27/2026', 'check-year'))
+        self.assertEqual(check('01/03/2026', 'high', today), ('01/03/2026', 'check-year'))
+
+    def test_filenames_use_the_report_period(self):
+        of = app['_period_year_month']
+        today = date(2027, 1, 5)
+        self.assertEqual(of('December 2026', today), ('2026', 'December'))
+        self.assertEqual(of('Week of 12/27/2026', today), ('2026', 'December'))
+        self.assertEqual(of('2026', today), ('2026', ''))
 
 
 if __name__ == '__main__':

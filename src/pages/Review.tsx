@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/periods'
 import { getBackendUrl } from '@/lib/backend'
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useSearchParams, useNavigate, Link } from 'react-router-dom'
@@ -235,9 +236,12 @@ function MonthCalendar({ year, month, offerings, onSelectDate, selectedId }: {
 
   // Map offerings by date
   const offeringByDate = new Map<string, Offering>()
+  const amountByDate = new Map<string, number>()
   for (const o of offerings) {
     const d = parseDate(o.offering_date)
-    if (d) offeringByDate.set(d.toDateString(), o)
+    if (!d) continue
+    offeringByDate.set(d.toDateString(), o)
+    amountByDate.set(d.toDateString(), (amountByDate.get(d.toDateString()) || 0) + total(o))
   }
 
   // Missing Sundays
@@ -277,8 +281,8 @@ function MonthCalendar({ year, month, offerings, onSelectDate, selectedId }: {
         {Array.from({ length: startPad }).map((_, i) => (
           <div key={`pad-${i}`} className="py-2" />
         ))}
-        {days.map(({ day, isSunday, offering, isMissing, isToday, isFuture, isSelected }) => {
-          const t = offering ? total(offering) : 0
+        {days.map(({ day, date, isSunday, offering, isMissing, isToday, isFuture, isSelected }) => {
+          const t = amountByDate.get(date.toDateString()) || 0
           return (
             <div
               key={day}
@@ -350,17 +354,13 @@ export function ReviewPage() {
 
   const { data: rawOfferings, isLoading } = useQuery({
     queryKey: ['offerings', viewMode],
-    queryFn: async () => {
-      let query = supabase.from('offerings').select('*')
-      if (viewMode === 'pending') {
-        query = query.in('status', ['uploaded', 'scanned', 'pending', 'scan_error'])
-      } else {
-        query = query.eq('status', 'approved')
-      }
-      const { data, error } = await query.order('created_at', { ascending: false })
-      if (error) throw error
-      return data as Offering[]
-    },
+    queryFn: () => fetchAllRows<Offering>((from, to) => {
+      const query = supabase.from('offerings').select('*')
+      const filtered = viewMode === 'pending'
+        ? query.in('status', ['uploaded', 'scanned', 'pending', 'scan_error'])
+        : query.eq('status', 'approved')
+      return filtered.order('created_at', { ascending: false }).order('id').range(from, to)
+    }),
   })
 
   // Compute available years from data (always include current year)
@@ -396,6 +396,7 @@ export function ReviewPage() {
 
     // Always filter by year; undated offerings shown only in "All months" view
     filtered = filtered.filter(o => {
+      if (viewMode === 'pending') return true
       const d = parseDate(o.offering_date)
       if (!d) return filterMonth === null
       if (d.getFullYear() !== filterYear) return false
@@ -420,7 +421,7 @@ export function ReviewPage() {
     })
 
     return filtered
-  }, [rawOfferings, filterMonth, filterYear, filterText])
+  }, [rawOfferings, filterMonth, filterYear, filterText, viewMode])
 
   // When selectedId doesn't match any offering in current view, auto-select first
   const matchedOffering = offerings?.find(o => o.id === selectedId)
@@ -584,6 +585,7 @@ export function ReviewPage() {
         .update({
           title: values.title,
           offering_date: values.offering_date,
+          date_conf: 'high',
           general: values.general,
           cash: values.cash,
           sunday_school: values.sunday_school,
@@ -748,6 +750,7 @@ export function ReviewPage() {
 
       {/* Filter bar: year selector + month pills + search */}
       <div className="flex items-center gap-2 flex-wrap">
+        {viewMode === 'approved' && <>
         <select value={filterYear} onChange={e => setFilterYear(Number(e.target.value))}
           className="text-[10px] px-1.5 py-1 rounded border border-border bg-background font-medium">
           {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
@@ -762,6 +765,7 @@ export function ReviewPage() {
               filterMonth === i ? 'bg-primary/10 text-primary font-medium' : 'text-muted hover:text-foreground'
             }`}>{m}</button>
         ))}
+        </>}
         <div className="relative flex-1 max-w-[200px] ml-auto">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted" />
           <input type="text" placeholder="Search..."
@@ -773,7 +777,7 @@ export function ReviewPage() {
 
       {/* Offering navigator: calendar view when month selected, pills when "All" */}
       {offerings && offerings.length > 0 && (
-        filterMonth !== null ? (
+        viewMode === 'approved' && filterMonth !== null ? (
           <MonthCalendar
             year={filterYear}
             month={filterMonth}
@@ -790,8 +794,8 @@ export function ReviewPage() {
               const t = (o.general || 0) + (o.cash || 0) + (o.sunday_school || 0) + (o.building_fund || 0) + (o.misc || 0)
               const dateLabel = o.offering_date
                 ? (o.offering_date.includes('/')
-                  ? o.offering_date.replace(/\/\d{4}$/, '') // MM/DD only
-                  : o.offering_date.substring(5)) // MM-DD
+                  ? o.offering_date.replace(`/${new Date().getFullYear()}`, '') // year shown only for other years
+                  : o.offering_date.replace(`${new Date().getFullYear()}-`, ''))
                 : (o.filename?.substring(0, 8) || '?')
               return (
                 <button key={o.id} onClick={() => { setSelectedId(o.id); setEditMode(false); resetZoom() }}
