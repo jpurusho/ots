@@ -12,6 +12,7 @@ import { generateAndDownloadPdf, generateAndUploadPdf } from '@/lib/pdf-utils'
 import { useAccentColors } from '@/lib/accent-colors'
 import type { EmailGroup } from './Settings'
 import NotesPanel from '@/components/NotesPanel'
+import { combineSameDate } from '@/lib/combine'
 import { fetchAllRows, weeklyTotals, yearsOf, yearTotal, dateSummary } from '@/lib/periods'
 import { useReportAnnotations } from '@/lib/report-annotations'
 import { expandGroups, formatNoteHtml, noteLines, notesHtml, DEFAULT_NOTE_OPTIONS, type NoteOptions } from '@/lib/report-notes'
@@ -808,55 +809,14 @@ export function ReportsPage() {
   }, [allApproved, month, year, viewMode, dateFrom, dateTo])
 
   // Group offerings by date (for combine mode)
-  const groupedOfferings = useMemo(() => {
-    if (!combineByDate) return offerings.map(o => [o])
-
-    const groups = new Map<string, ApprovedOffering[]>()
-    for (const offering of offerings) {
-      const dateKey = parseOfferingDate(offering.offering_date)?.toDateString() || offering.offering_date || ''
-      if (!groups.has(dateKey)) groups.set(dateKey, [])
-      groups.get(dateKey)!.push(offering)
-    }
-
-    // Create combined offerings (virtual records with merged data)
-    return Array.from(groups.values()).map((group): ApprovedOffering[] => {
-      if (group.length === 1) return group
-
-      // Merge amounts
-      // @ts-expect-error - TypeScript control flow analysis issue, code is correct at runtime
-      const combined: ApprovedOffering = {
-        id: group[0].id, // Use first ID (for UI key)
-        filename: group.map(o => o.filename).filter(Boolean).join(', '),
-        title: group.map(o => o.title).filter(Boolean).join(' + ') || null,
-        offering_date: group[0].offering_date,
-        general: group.reduce((sum, o) => sum + (o.general || 0), 0),
-        cash: group.reduce((sum, o) => sum + (o.cash || 0), 0),
-        sunday_school: group.reduce((sum, o) => sum + (o.sunday_school || 0), 0),
-        building_fund: group.reduce((sum, o) => sum + (o.building_fund || 0), 0),
-        misc: group.reduce((sum, o) => sum + (o.misc || 0), 0),
-        notes: group.map(o => o.notes).filter(Boolean).join(' | ') || null,
-        report_notes: null, // Read from _groupedOfferings
-        scan_data: null, // Will merge scan_data for descriptions
-        approved_by_email: group[0].approved_by_email,
-        locked_at: group[0].locked_at,
-      }
-
-      // Store original offerings for description extraction
-      // @ts-expect-error - TypeScript control flow analysis issue, combined is defined above
-      (combined as any)._groupedOfferings = group
-
-      return [combined]
-    })
-  }, [offerings, combineByDate])
+  const groupedOfferings = useMemo(
+    () => combineByDate ? combineSameDate(offerings) : offerings,
+    [offerings, combineByDate])
 
   // Merge offerings and missing Sundays for display
-  type DisplayRow = { type: 'offering'; data: ApprovedOffering; group?: ApprovedOffering[] } | { type: 'missing'; date: string }
+  type DisplayRow = { type: 'offering'; data: ApprovedOffering & { _groupedOfferings?: ApprovedOffering[] } } | { type: 'missing'; date: string }
   const displayRows = useMemo((): DisplayRow[] => {
-    const rows: DisplayRow[] = groupedOfferings.map(group => ({
-      type: 'offering' as const,
-      data: group[0],
-      group: group.length > 1 ? group : undefined
-    }))
+    const rows: DisplayRow[] = groupedOfferings.map(data => ({ type: 'offering' as const, data }))
     if (showMissing) {
       for (const date of missingSundays) {
         rows.push({ type: 'missing' as const, date })
@@ -2107,7 +2067,9 @@ export function ReportsPage() {
                       )
                     }
                     const o = row.data
-                    const isSelected = selectedOfferings.has(o.id)
+                    // A combined row stands for all of its slips
+                    const rowIds = o._groupedOfferings?.map(g => g.id) || [o.id]
+                    const isSelected = rowIds.every(id => selectedOfferings.has(id))
                     return (
                       <React.Fragment key={o.id}>
                         <tr className="hover:bg-muted-foreground/5">
@@ -2117,10 +2079,9 @@ export function ReportsPage() {
                               checked={isSelected}
                               onChange={(e) => {
                                 const newSelected = new Set(selectedOfferings)
-                                if (e.target.checked) {
-                                  newSelected.add(o.id)
-                                } else {
-                                  newSelected.delete(o.id)
+                                for (const id of rowIds) {
+                                  if (e.target.checked) newSelected.add(id)
+                                  else newSelected.delete(id)
                                 }
                                 setSelectedOfferings(newSelected)
                               }}
